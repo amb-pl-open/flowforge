@@ -1,0 +1,16 @@
+[package]
+name = "flowforge-backend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "flowforge_backend"
+path = "src/lib.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ehttp.workspace = true
+thiserror.workspace = true

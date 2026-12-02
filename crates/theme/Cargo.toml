@@ -1,0 +1,13 @@
+[package]
+name = "flowforge-theme"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "flowforge_theme"
+path = "src/lib.rs"
+
+[dependencies]
+egui.workspace = true

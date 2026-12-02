@@ -1,0 +1,25 @@
+[package]
+name = "flowforge-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "flowforge_desktop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "flowforge"
+path = "src/main.rs"
+
+[dependencies]
+eframe.workspace = true
+egui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+env_logger = "0.11"
+flowforge-theme = { path = "../../crates/theme" }
+flowforge-openfoam = { path = "../../crates/openfoam" }
+flowforge-backend = { path = "../../crates/backend" }
+flowforge-app = { path = "../../crates/app" }
