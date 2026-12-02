@@ -1,0 +1,417 @@
+//! FlowForge: an OpenFOAM desktop + web interface in the SolidCraft/FanForge family.
+
+#![forbid(unsafe_code)]
+
+mod browser;
+mod icons;
+mod panels;
+mod shell;
+mod viewport;
+
+use std::path::PathBuf;
+
+use flowforge_backend::{Backend, Run, RunEvent, RunRequest};
+use flowforge_openfoam::{
+    parse, BlockMeshDict, Case, ControlDict, FieldFile, FvSchemes, FvSolution,
+};
+use flowforge_theme as theme;
+
+pub use icons::Icon;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Workspace {
+    Geometry,
+    Mesh,
+    Physics,
+    Boundaries,
+    Solve,
+    Results,
+}
+
+impl Workspace {
+    pub const ALL: [Workspace; 6] = [
+        Workspace::Geometry,
+        Workspace::Mesh,
+        Workspace::Physics,
+        Workspace::Boundaries,
+        Workspace::Solve,
+        Workspace::Results,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Workspace::Geometry => "Geometry",
+            Workspace::Mesh => "Mesh",
+            Workspace::Physics => "Physics",
+            Workspace::Boundaries => "Boundaries",
+            Workspace::Solve => "Solve",
+            Workspace::Results => "Results",
+        }
+    }
+}
+
+/// Residual histories, one series per field, in first-seen order.
+#[derive(Clone, Debug, Default)]
+pub struct Residuals {
+    pub series: Vec<(String, Vec<(u64, f64)>)>,
+    pub last_iteration: u64,
+}
+
+impl Residuals {
+    pub fn push(&mut self, iteration: u64, field: String, value: f64) {
+        self.last_iteration = iteration;
+        if let Some((_, points)) = self.series.iter_mut().find(|(name, _)| *name == field) {
+            points.push((iteration, value));
+        } else {
+            self.series.push((field, vec![(iteration, value)]));
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.series.clear();
+        self.last_iteration = 0;
+    }
+}
+
+pub struct FlowForgeApp {
+    pub workspace: Workspace,
+    pub dark: bool,
+    pub case: Case,
+    pub case_name: String,
+    pub case_path: String,
+    pub backend: Backend,
+    pub remote_url: String,
+    pub run: Option<Run>,
+    pub residuals: Residuals,
+    pub log: Vec<String>,
+    pub status: String,
+    pub selected_patch: Option<String>,
+    pub bc_field: String,
+    pub bc_value: String,
+    pub application: String,
+    pub end_time: String,
+    pub turbulence: String,
+    pub nu: String,
+    pub rho: String,
+    pub show_grid: bool,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub zoom: f32,
+    pub command: String,
+}
+
+impl FlowForgeApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme::set_dark(true);
+        theme::apply(&cc.egui_ctx);
+
+        let case = demo_case();
+        let application = case
+            .control_dict
+            .as_ref()
+            .and_then(|c| c.application())
+            .unwrap_or("simpleFoam")
+            .to_owned();
+        let end_time = case
+            .control_dict
+            .as_ref()
+            .and_then(|c| c.end_time())
+            .map(flowforge_openfoam::ast::format_number)
+            .unwrap_or_else(|| "2000".into());
+        let selected_patch = case.patch_names().first().cloned();
+        let bc_field = case
+            .fields
+            .first()
+            .map(|f| f.name.clone())
+            .unwrap_or_else(|| "p".into());
+
+        Self {
+            workspace: Workspace::Mesh,
+            dark: true,
+            case_name: "Channel (demo)".into(),
+            case_path: "(demo case)".into(),
+            backend: Backend::new(),
+            remote_url: "http://127.0.0.1:8080".into(),
+            run: None,
+            residuals: Residuals::default(),
+            log: vec!["Loaded demo case: channel with inlet, outlet and walls.".into()],
+            status: "Ready. Demo backend — no OpenFOAM required.".into(),
+            selected_patch,
+            bc_field,
+            bc_value: "1".into(),
+            application,
+            end_time,
+            turbulence: "laminar".into(),
+            nu: "1e-05".into(),
+            rho: "1.225".into(),
+            show_grid: true,
+            yaw: 0.62,
+            pitch: 0.52,
+            zoom: 1.0,
+            command: String::new(),
+            case,
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.run.is_some()
+    }
+
+    pub fn reset_view(&mut self) {
+        self.yaw = 0.62;
+        self.pitch = 0.52;
+        self.zoom = 1.0;
+    }
+
+    pub fn start_run(&mut self) {
+        let request = RunRequest {
+            case_dir: if self.case_path.starts_with('(') {
+                String::new()
+            } else {
+                self.case_path.clone()
+            },
+            solver: self.application.clone(),
+            label: self.case_name.clone(),
+        };
+        match self.backend.start(request) {
+            Ok(run) => {
+                self.residuals.clear();
+                self.log.push(format!(
+                    "Starting {} on the {} backend…",
+                    self.application,
+                    self.backend.config.mode.label()
+                ));
+                self.status = "Running…".into();
+                self.run = Some(run);
+            }
+            Err(err) => {
+                self.log.push(format!("{err}"));
+                self.status = format!("{err}");
+            }
+        }
+    }
+
+    pub fn cancel_run(&mut self) {
+        if let Some(run) = &self.run {
+            run.cancel();
+        }
+        self.status = "Cancelling…".into();
+    }
+
+    fn poll_run(&mut self, ctx: &egui::Context) {
+        let mut events = Vec::new();
+        let mut done = false;
+        if let Some(run) = self.run.as_mut() {
+            run.tick();
+            events = run.drain();
+            done = run.is_done();
+        }
+        if !events.is_empty() {
+            ctx.request_repaint();
+        }
+        for event in events {
+            match event {
+                RunEvent::Log(line) => {
+                    self.log.push(line);
+                    if self.log.len() > 500 {
+                        self.log.remove(0);
+                    }
+                }
+                RunEvent::Residual {
+                    iteration,
+                    field,
+                    value,
+                } => self.residuals.push(iteration, field, value),
+                RunEvent::Done { success } => {
+                    self.status = if success {
+                        "Run complete — converged.".into()
+                    } else {
+                        "Run finished with errors.".into()
+                    };
+                }
+            }
+        }
+        if done {
+            self.run = None;
+        } else if self.run.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(80));
+        }
+    }
+}
+
+impl eframe::App for FlowForgeApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.poll_run(ui.ctx());
+        shell::app_bar(self, ui);
+        shell::ribbon(self, ui);
+        shell::status_bar(self, ui);
+        browser::panel(self, ui);
+        panels::task_panel(self, ui);
+        viewport::central(self, ui);
+    }
+}
+
+/// A small channel case embedded so the app has something to show on first run.
+fn demo_case() -> Case {
+    let control = parse(CONTROL_DICT).expect("embedded controlDict");
+    let schemes = parse(FV_SCHEMES).expect("embedded fvSchemes");
+    let solution = parse(FV_SOLUTION).expect("embedded fvSolution");
+    let transport = parse(TRANSPORT).expect("embedded transportProperties");
+    let block = parse(BLOCK_MESH).expect("embedded blockMeshDict");
+
+    Case {
+        root: PathBuf::from("(demo)"),
+        control_dict: Some(ControlDict { raw: control }),
+        fv_schemes: Some(FvSchemes { raw: schemes }),
+        fv_solution: Some(FvSolution { raw: solution }),
+        transport: Some(transport),
+        block_mesh: Some(BlockMeshDict::new(block)),
+        fields: vec![
+            FieldFile::new("p", parse(P_FIELD).expect("p")),
+            FieldFile::new("U", parse(U_FIELD).expect("U")),
+        ],
+        missing: Vec::new(),
+    }
+}
+
+const _HEADER: &str = r#"
+FoamFile
+{
+    version 2.0;
+    format ascii;
+    class dictionary;
+    object controlDict;
+}
+"#;
+
+const CONTROL_DICT: &str = r#"
+FoamFile { version 2.0; format ascii; class dictionary; object controlDict; }
+application simpleFoam;
+startFrom startTime;
+startTime 0;
+stopAt endTime;
+endTime 2000;
+deltaT 1;
+writeControl timeStep;
+writeInterval 100;
+purgeWrite 0;
+writeFormat ascii;
+writePrecision 6;
+writeCompression off;
+timeFormat general;
+timePrecision 6;
+runTimeModifiable true;
+functions
+{
+    residuals { type residuals; fields (p U); }
+}
+"#;
+
+const FV_SCHEMES: &str = r#"
+FoamFile { version 2.0; format ascii; class dictionary; object fvSchemes; }
+ddtSchemes { default steadyState; }
+gradSchemes { default Gauss linear; }
+divSchemes
+{
+    default none;
+    div(phi,U) Gauss linearUpwind grad(U);
+    div(phi,k) Gauss upwind;
+    div(phi,epsilon) Gauss upwind;
+    div((nuEff*dev2(T(grad(U))))) Gauss linear;
+}
+laplacianSchemes { default Gauss linear corrected; }
+interpolationSchemes { default linear; }
+snGradSchemes { default corrected; }
+"#;
+
+const FV_SOLUTION: &str = r#"
+FoamFile { version 2.0; format ascii; class dictionary; object fvSolution; }
+solvers
+{
+    p
+    {
+        solver GAMG;
+        tolerance 1e-06;
+        relTol 0.01;
+    }
+    U
+    {
+        solver smoothSolver;
+        smoother symGaussSeidel;
+        tolerance 1e-06;
+        relTol 0.1;
+    }
+}
+SIMPLE
+{
+    nNonOrthogonalCorrectors 0;
+    residualControl { p 1e-4; U 1e-5; }
+}
+relaxationFactors
+{
+    fields { p 0.3; }
+    equations { U 0.7; }
+}
+"#;
+
+const TRANSPORT: &str = r#"
+FoamFile { version 2.0; format ascii; class dictionary; object transportProperties; }
+nu 1e-05;
+rho 1.225;
+"#;
+
+const BLOCK_MESH: &str = r#"
+FoamFile { version 2.0; format ascii; class dictionary; object blockMeshDict; }
+convertToMeters 1;
+vertices
+(
+    (0 0 0) (4 0 0) (4 1 0) (0 1 0)
+    (0 0 0.2) (4 0 0.2) (4 1 0.2) (0 1 0.2)
+);
+blocks
+(
+    hex (0 1 2 3 4 5 6 7) (80 20 1) simpleGrading (1 1 1)
+);
+boundary
+(
+    inlet  { type patch; faces ((0 4 7 3)); }
+    outlet { type patch; faces ((1 2 6 5)); }
+    walls  { type wall;  faces ((0 1 5 4) (3 7 6 2) (0 3 2 1) (4 5 6 7)); }
+);
+"#;
+
+const P_FIELD: &str = r#"
+FoamFile { version 2.0; format ascii; class volScalarField; object p; }
+dimensions [0 2 -2 0 0 0 0];
+internalField uniform 0;
+boundaryField
+{
+    inlet  { type zeroGradient; }
+    outlet { type fixedValue; value uniform 0; }
+    walls  { type zeroGradient; }
+}
+"#;
+
+const U_FIELD: &str = r#"
+FoamFile { version 2.0; format ascii; class volVectorField; object U; }
+dimensions [0 1 -1 0 0 0 0];
+internalField uniform (0 0 0);
+boundaryField
+{
+    inlet  { type fixedValue; value uniform (1 0 0); }
+    outlet { type zeroGradient; }
+    walls  { type noSlip; }
+}
+"#;
+
+/// Shared UI helpers.
+pub(crate) fn panel_frame(fill: egui::Color32) -> egui::Frame {
+    egui::Frame::NONE
+        .fill(fill)
+        .inner_margin(egui::Margin::symmetric(12, 8))
+}
+
+pub(crate) fn muted(text: &str) -> egui::RichText {
+    let t = theme::Tokens::get();
+    egui::RichText::new(text).color(t.text_dim)
+}

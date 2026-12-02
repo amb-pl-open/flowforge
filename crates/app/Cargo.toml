@@ -1,0 +1,19 @@
+[package]
+name = "flowforge-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "flowforge_app"
+path = "src/lib.rs"
+
+[dependencies]
+eframe.workspace = true
+egui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+flowforge-theme = { path = "../theme" }
+flowforge-openfoam = { path = "../openfoam" }
+flowforge-backend = { path = "../backend" }
