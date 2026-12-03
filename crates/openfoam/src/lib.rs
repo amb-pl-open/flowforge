@@ -18,7 +18,7 @@ pub mod writer;
 
 pub use ast::{Dict, Entry, Value};
 pub use blockmesh::{Block, BlockMeshDict, BoundaryPatch, MeshSummary};
-pub use case::{Case, ControlDict, FvSchemes, FvSolution};
+pub use case::{Case, ControlDict, FvSchemes, FvSolution, TurbulenceProperties};
 pub use error::Error;
 pub use fields::{FieldFile, Patch};
 pub use parser::parse;
@@ -258,5 +258,117 @@ SIMPLE { nCorrectors 2; }
             std::env::temp_dir().join(format!("flowforge-{tag}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn turbulence_properties_reads_ras_model() {
+        let mut raw = Dict::new();
+        let ras = raw.ensure_dict("RAS");
+        ras.set_str("RASModel", "kOmegaSST");
+        ras.set("turbulence", Value::Bool(true));
+        raw.set_str("simulationType", "RAS");
+        let props = case::TurbulenceProperties { raw };
+        assert_eq!(props.simulation_type(), Some("RAS"));
+        assert_eq!(props.model(), Some("kOmegaSST"));
+    }
+
+    #[test]
+    fn turbulence_properties_set_model_writes_ras_block() {
+        let mut props = case::TurbulenceProperties { raw: Dict::new() };
+        props.set_model("kEpsilon");
+        assert_eq!(props.simulation_type(), Some("RAS"));
+        assert_eq!(props.model(), Some("kEpsilon"));
+        let ras = props.raw.get_dict("RAS").expect("RAS sub-dict");
+        assert_eq!(ras.get("turbulence"), Some(&Value::Bool(true)));
+    }
+
+    #[test]
+    fn turbulence_properties_set_model_laminar_clears_ras() {
+        let mut props = case::TurbulenceProperties { raw: Dict::new() };
+        props.set_model("kOmegaSST");
+        props.set_model("laminar");
+        assert_eq!(props.simulation_type(), Some("laminar"));
+        assert_eq!(props.model(), None);
+    }
+
+    #[test]
+    fn case_load_without_new_dicts_leaves_them_none() {
+        let dir = temp_dir("case-no-extra-dicts");
+        std::fs::create_dir_all(dir.join("system")).unwrap();
+        std::fs::create_dir_all(dir.join("0")).unwrap();
+        std::fs::write(dir.join("system/controlDict"), "application simpleFoam;\n").unwrap();
+
+        let case = Case::load(&dir).unwrap();
+        assert!(case.turbulence.is_none());
+        assert!(case.mrf.is_none());
+        assert!(case.snappy.is_none());
+        assert!(case.surface_features.is_none());
+        assert!(case.decompose_par.is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn case_round_trip_includes_new_dictionaries() {
+        let dir = temp_dir("case-with-extra-dicts");
+        std::fs::create_dir_all(dir.join("system")).unwrap();
+        std::fs::create_dir_all(dir.join("constant")).unwrap();
+        std::fs::create_dir_all(dir.join("0")).unwrap();
+        std::fs::write(dir.join("system/controlDict"), "application simpleFoam;\n").unwrap();
+        std::fs::write(
+            dir.join("constant/turbulenceProperties"),
+            "simulationType RAS;\nRAS\n{\n    RASModel kOmegaSST;\n    turbulence on;\n    printCoeffs on;\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("constant/MRFProperties"),
+            "rotorZone\n{\n    cellZone rotorZone;\n    active true;\n    origin (0 0 0);\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("system/snappyHexMeshDict"),
+            "castellatedMesh true;\nsnap true;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("system/surfaceFeatureExtractDict"),
+            "blades.stl\n{\n    extractionMethod extractFromSurface;\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("system/decomposeParDict"),
+            "numberOfSubdomains 16;\nmethod scotch;\n",
+        )
+        .unwrap();
+
+        let mut case = Case::load(&dir).unwrap();
+        assert_eq!(
+            case.turbulence.as_ref().unwrap().model(),
+            Some("kOmegaSST")
+        );
+        assert!(case.mrf.is_some());
+        assert!(case.snappy.is_some());
+        assert!(case.surface_features.is_some());
+        assert_eq!(
+            case.decompose_par.as_ref().unwrap().get_f64("numberOfSubdomains"),
+            Some(16.0)
+        );
+
+        case.turbulence.as_mut().unwrap().set_model("kEpsilon");
+
+        let out = temp_dir("case-with-extra-dicts-out");
+        case.save(&out).unwrap();
+        let reloaded = Case::load(&out).unwrap();
+        assert_eq!(reloaded.turbulence.as_ref().unwrap().model(), Some("kEpsilon"));
+        assert!(reloaded.mrf.is_some());
+        assert!(reloaded.snappy.is_some());
+        assert!(reloaded.surface_features.is_some());
+        assert_eq!(
+            reloaded.decompose_par.as_ref().unwrap().get_f64("numberOfSubdomains"),
+            Some(16.0)
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&out);
     }
 }
