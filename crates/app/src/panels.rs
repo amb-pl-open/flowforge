@@ -127,10 +127,6 @@ fn geometry(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
 }
 
 fn mesh(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
-    if !app.surfaces.is_empty() {
-        ui.checkbox(&mut app.show_surfaces, "Show fan surfaces");
-        ui.add_space(4.0);
-    }
     if let Some(summary) = app.case.block_mesh.as_ref().map(|mesh| mesh.summary()) {
         section_header(ui, "Summary");
         kv(ui, "cells", &summary.cells.to_string());

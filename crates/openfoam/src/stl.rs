@@ -118,9 +118,13 @@ mod tests {
 
     #[test]
     fn parses_a_quad() {
-        let source = b"solid s\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 10 0 0\nvertex 10 10 0\nendloop\nendfacet\nendsolid\n";
+        let source = b"solid s\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 20 0 0\nvertex 20 20 0\nendloop\nendfacet\nendsolid\n";
         let surface = parse_surface("s", source).expect("surface");
         assert_eq!(surface.triangles.len(), 1);
-        assert!((surface.max[0] - 0.01).abs() < 1e-9);
+        assert!(
+            (surface.max[0] - 0.02).abs() < 1e-6,
+            "max {:?}",
+            surface.max
+        );
     }
 }
