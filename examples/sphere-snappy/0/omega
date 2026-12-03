@@ -1,0 +1,45 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+| FlowForge example case (generic demo geometry, free to use)                 |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       volScalarField;
+    location    "0";
+    object      omega;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+dimensions      [0 0 -1 0 0 0 0];
+
+internalField   uniform 4.47;
+
+boundaryField
+{
+    inlet
+    {
+        type            fixedValue;
+        value           uniform 4.47;
+    }
+
+    outlet
+    {
+        type            inletOutlet;
+        inletValue      uniform 4.47;
+        value           uniform 4.47;
+    }
+
+    tunnelWalls
+    {
+        type            slip;
+    }
+
+    sphere
+    {
+        type            omegaWallFunction;
+        value           uniform 4.47;
+    }
+}
+
+// ************************************************************************* //
