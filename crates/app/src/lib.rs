@@ -282,10 +282,13 @@ impl FlowForgeApp {
             return;
         }
         match self.case.save(&path) {
-            Ok(()) => {
+            Ok(warnings) => {
                 self.case_path = path.display().to_string();
                 self.status = format!("Saved case to {}", path.display());
                 self.log.push(self.status.clone());
+                for warning in warnings {
+                    self.log.push(format!("Warning: {warning}"));
+                }
             }
             Err(err) => {
                 self.status = format!("Could not save case: {err}");
@@ -322,6 +325,13 @@ impl FlowForgeApp {
             .and_then(|c| c.end_time())
             .map(flowforge_openfoam::ast::format_number)
             .unwrap_or_else(|| "2000".into());
+        self.turbulence = self
+            .case
+            .turbulence
+            .as_ref()
+            .and_then(|t| t.model())
+            .unwrap_or("laminar")
+            .to_owned();
         self.selected_patch = self.case.patch_names().first().cloned();
         self.bc_field = self
             .case
@@ -452,6 +462,11 @@ fn demo_case() -> Case {
         fv_solution: Some(FvSolution { raw: solution }),
         transport: Some(transport),
         block_mesh: Some(BlockMeshDict::new(block)),
+        turbulence: None,
+        mrf: None,
+        snappy: None,
+        surface_features: None,
+        decompose_par: None,
         fields: vec![
             FieldFile::new("p", parse(P_FIELD).expect("p")),
             FieldFile::new("U", parse(U_FIELD).expect("U")),

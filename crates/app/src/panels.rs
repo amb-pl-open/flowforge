@@ -224,13 +224,72 @@ fn physics(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
 
     section_header(ui, "Turbulence");
     let models = ["laminar", "kEpsilon", "kOmegaSST", "SpalartAllmaras"];
-    egui::ComboBox::from_id_salt("ff_turbulence")
-        .selected_text(app.turbulence.clone())
-        .show_ui(ui, |ui| {
-            for model in models {
-                ui.selectable_value(&mut app.turbulence, model.to_string(), model);
+    if app.case.turbulence.is_some() {
+        let previous = app.turbulence.clone();
+        egui::ComboBox::from_id_salt("ff_turbulence")
+            .selected_text(app.turbulence.clone())
+            .show_ui(ui, |ui| {
+                for model in models {
+                    ui.selectable_value(&mut app.turbulence, model.to_string(), model);
+                }
+            });
+        if app.turbulence != previous {
+            if let Some(props) = &mut app.case.turbulence {
+                props.set_model(&app.turbulence);
+            }
+            app.status = format!("Turbulence model set to {}.", app.turbulence);
+        }
+    } else {
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(false, |ui| {
+                egui::ComboBox::from_id_salt("ff_turbulence")
+                    .selected_text(app.turbulence.clone())
+                    .show_ui(ui, |ui| {
+                        for model in models {
+                            ui.selectable_value(&mut app.turbulence, model.to_string(), model);
+                        }
+                    });
+            })
+            .response
+            .on_hover_text("this case has no constant/turbulenceProperties");
+            if ui.button("Create turbulenceProperties").clicked() {
+                app.case.turbulence = Some(flowforge_openfoam::TurbulenceProperties {
+                    raw: flowforge_openfoam::Dict::new(),
+                });
+                app.case
+                    .turbulence
+                    .as_mut()
+                    .unwrap()
+                    .set_model(&app.turbulence);
+                app.status = "Created constant/turbulenceProperties.".into();
             }
         });
+    }
+
+    if let Some(decompose) = &mut app.case.decompose_par {
+        let mut subdomains = decompose.get_f64("numberOfSubdomains").unwrap_or(1.0) as u32;
+        let cores = std::thread::available_parallelism()
+            .map(|n| n.get() as u32)
+            .unwrap_or(1);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("subdomains").size(11.0).color(t.text_dim));
+            if ui
+                .add(egui::DragValue::new(&mut subdomains).range(1..=256))
+                .changed()
+            {
+                decompose.set_number("numberOfSubdomains", subdomains as f64);
+            }
+            if subdomains > cores {
+                ui.label(
+                    RichText::new(format!(
+                        "{subdomains} subdomains on {cores} cores — mpirun will oversubscribe"
+                    ))
+                    .size(10.0)
+                    .color(t.text_faint),
+                );
+            }
+        });
+    }
 
     section_header(ui, "Fluid properties");
     ui.horizontal(|ui| {
