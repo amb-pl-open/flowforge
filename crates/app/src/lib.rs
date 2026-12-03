@@ -133,6 +133,7 @@ pub struct FlowForgeApp {
     pub surfaces: Vec<Surface>,
     pub show_surfaces: bool,
     pub show_blades: bool,
+    pub logo: Option<egui::TextureHandle>,
     pub log: Vec<String>,
     pub status: String,
     pub selected_patch: Option<String>,
@@ -194,6 +195,7 @@ impl FlowForgeApp {
             surfaces: Vec::new(),
             show_surfaces: true,
             show_blades: false,
+            logo: load_logo_texture(&cc.egui_ctx),
             log: vec!["Loaded demo case: channel with inlet, outlet and walls.".into()],
             status: "Ready. Demo backend — no OpenFOAM required.".into(),
             selected_patch,
@@ -637,4 +639,57 @@ fn load_surfaces(root: &std::path::Path) -> Vec<Surface> {
 #[cfg(target_arch = "wasm32")]
 fn load_surfaces(_root: &std::path::Path) -> Vec<Surface> {
     Vec::new()
+}
+
+/// Returns the side length of a square RGBA (4 bytes/pixel) buffer of
+/// `byte_len` bytes, or `None` if `byte_len` is not an exact `side*side*4`.
+///
+/// The app-bar logo asset has previously been swapped for a differently
+/// sized export without anyone noticing (a 512x512 PNG got named
+/// `flowforge-mark-64.png`); loading it with a hardcoded `[64, 64]` caused
+/// `ColorImage::from_rgba_unmultiplied` to hard-panic at startup. Deriving
+/// the dimensions from the actual buffer, instead of assuming them, turns
+/// that class of mismatch into a loud, recoverable `None` here rather than
+/// a panic inside egui.
+fn square_rgba_side(byte_len: usize) -> Option<usize> {
+    let pixels = byte_len / 4;
+    if pixels * 4 != byte_len {
+        return None;
+    }
+    let side = (pixels as f64).sqrt().round() as usize;
+    (side * side == pixels).then_some(side)
+}
+
+fn load_logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let bytes: &[u8] = include_bytes!("../../../packaging/flowforge-mark-64.rgba");
+    let side = square_rgba_side(bytes.len())?;
+    Some(ctx.load_texture(
+        "flowforge-logo",
+        egui::ColorImage::from_rgba_unmultiplied([side, side], bytes),
+        egui::TextureOptions::LINEAR,
+    ))
+}
+
+#[cfg(test)]
+mod logo_tests {
+    use super::square_rgba_side;
+
+    #[test]
+    fn accepts_true_64x64_rgba() {
+        assert_eq!(square_rgba_side(64 * 64 * 4), Some(64));
+    }
+
+    #[test]
+    fn rejects_non_square_byte_count() {
+        // One byte short of a square RGBA buffer must not be accepted as 64x64.
+        assert_eq!(square_rgba_side(64 * 64 * 4 - 1), None);
+    }
+
+    #[test]
+    fn derives_side_from_actual_length_not_a_hardcoded_guess() {
+        // This is the exact shape of the regression: an asset that is square RGBA
+        // but at the wrong resolution (512x512, not 64x64) must be reported as its
+        // own true size rather than silently treated as 64x64.
+        assert_eq!(square_rgba_side(512 * 512 * 4), Some(512));
+    }
 }

@@ -17,13 +17,22 @@ pub fn app_bar(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                icons::paint(
-                    ui.painter(),
-                    Icon::Box3d,
-                    icon_rect.center(),
-                    18.0,
-                    t.accent,
-                );
+                if let Some(logo) = &app.logo {
+                    ui.painter().image(
+                        logo.id(),
+                        icon_rect,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                } else {
+                    icons::paint(
+                        ui.painter(),
+                        Icon::Box3d,
+                        icon_rect.center(),
+                        18.0,
+                        t.accent,
+                    );
+                }
                 ui.label(
                     RichText::new("FlowForge")
                         .strong()
@@ -59,6 +68,8 @@ pub fn app_bar(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
                             "Help lives in docs/ — architecture, plan and design language.".into();
                     }
                     ui.add_space(4.0);
+                    // TODO(update-notification pass): swap for update::current_version()
+                    // once that module lands.
                     ui.label(RichText::new("v0.1").size(10.0).color(t.text_faint));
                 });
             });
