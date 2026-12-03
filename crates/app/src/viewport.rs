@@ -71,7 +71,7 @@ pub fn central(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
             !(app.show_surfaces && !app.surfaces.is_empty()),
         );
         if app.show_surfaces && !app.surfaces.is_empty() {
-            draw_surfaces(&painter, &project, app, &t);
+            draw_surfaces(&painter, &project, app, &t, min, max);
         }
         draw_axes(&painter, rect, app.yaw, app.pitch, &t);
         draw_nav_cube(ui, &painter, rect, &t);
@@ -231,24 +231,58 @@ fn draw_domain(
     }
 }
 
-
 fn draw_surfaces(
     painter: &egui::Painter,
     project: &impl Fn([f32; 3]) -> Pos2,
     app: &FlowForgeApp,
     t: &theme::Tokens,
+    min: [f32; 3],
+    max: [f32; 3],
 ) {
     let light = [0.3, 0.5, 0.8];
+    let extent = (max[0] - min[0])
+        .max(max[1] - min[1])
+        .max(max[2] - min[2])
+        .max(0.001);
+    let max_edge = extent * 0.06;
     let mut faces: Vec<(f32, [Pos2; 3], Color32)> = Vec::new();
     for surface in &app.surfaces {
+        if surface.name.to_ascii_lowercase().contains("blade") && !app.show_blades {
+            continue;
+        }
         let color = surface_color(&surface.name, t);
         for triangle in &surface.triangles {
-            let a = project(triangle[0]);
-            let b = project(triangle[1]);
-            let c = project(triangle[2]);
+            let mut inside = true;
+            for vertex in triangle {
+                for axis in 0..3 {
+                    let margin = (max[axis] - min[axis]).max(0.001) * 0.1;
+                    if vertex[axis] < min[axis] - margin || vertex[axis] > max[axis] + margin {
+                        inside = false;
+                    }
+                }
+            }
+            if !inside {
+                continue;
+            }
             let p0 = triangle[0];
             let p1 = triangle[1];
             let p2 = triangle[2];
+            let edge = |a: [f32; 3], b: [f32; 3]| {
+                ((a[0] - b[0]) * (a[0] - b[0])
+                    + (a[1] - b[1]) * (a[1] - b[1])
+                    + (a[2] - b[2]) * (a[2] - b[2]))
+                    .sqrt()
+            };
+            if edge(p0, p1).max(edge(p1, p2)).max(edge(p2, p0)) > max_edge {
+                continue;
+            }
+            let a = project(p0);
+            let b = project(p1);
+            let c = project(p2);
+            let screen_area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+            if screen_area <= 0.0 {
+                continue;
+            }
             let u = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
             let v = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
             let normal = cross(u, v);
@@ -257,11 +291,7 @@ fn draw_surfaces(
             if length <= 1e-12 {
                 continue;
             }
-            let normal = [
-                normal[0] / length,
-                normal[1] / length,
-                normal[2] / length,
-            ];
+            let normal = [normal[0] / length, normal[1] / length, normal[2] / length];
             if view(normal, app.yaw, app.pitch)[2] <= 0.0 {
                 continue;
             }
@@ -274,11 +304,7 @@ fn draw_surfaces(
                 (p0[2] + p1[2] + p2[2]) / 3.0,
             ];
             let depth = view(centroid, app.yaw, app.pitch)[2];
-            faces.push((
-                depth,
-                [a, b, c],
-                shade_color(color, 0.55 + 0.45 * dot),
-            ));
+            faces.push((depth, [a, b, c], shade_color(color, 0.55 + 0.45 * dot)));
         }
     }
     faces.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));

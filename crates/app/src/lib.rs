@@ -132,6 +132,7 @@ pub struct FlowForgeApp {
     pub residuals: Residuals,
     pub surfaces: Vec<Surface>,
     pub show_surfaces: bool,
+    pub show_blades: bool,
     pub log: Vec<String>,
     pub status: String,
     pub selected_patch: Option<String>,
@@ -192,6 +193,7 @@ impl FlowForgeApp {
             residuals: Residuals::default(),
             surfaces: Vec::new(),
             show_surfaces: true,
+            show_blades: false,
             log: vec!["Loaded demo case: channel with inlet, outlet and walls.".into()],
             status: "Ready. Demo backend — no OpenFOAM required.".into(),
             selected_patch,
@@ -623,7 +625,7 @@ fn load_surfaces(root: &std::path::Path) -> Vec<Surface> {
                 .and_then(|stem| stem.to_str())
                 .unwrap_or("surface");
             let lower = name.to_ascii_lowercase();
-            if lower != "blades" {
+            if matches!(lower.as_str(), "rotorzone" | "plate" | "motor") {
                 return None;
             }
             let bytes = std::fs::read(&path).ok()?;
