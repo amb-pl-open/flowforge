@@ -13,6 +13,7 @@ pub mod error;
 pub mod fields;
 pub mod lexer;
 pub mod parser;
+pub mod stl;
 pub mod writer;
 
 pub use ast::{Dict, Entry, Value};
@@ -21,6 +22,7 @@ pub use case::{Case, ControlDict, FvSchemes, FvSolution};
 pub use error::Error;
 pub use fields::{FieldFile, Patch};
 pub use parser::parse;
+pub use stl::Surface;
 pub use writer::write;
 
 #[cfg(test)]

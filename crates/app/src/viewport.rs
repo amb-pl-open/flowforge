@@ -68,7 +68,11 @@ pub fn central(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
             app.yaw,
             app.pitch,
             &t,
+            !(app.show_surfaces && !app.surfaces.is_empty()),
         );
+        if app.show_surfaces && !app.surfaces.is_empty() {
+            draw_surfaces(&painter, &project, app, &t);
+        }
         draw_axes(&painter, rect, app.yaw, app.pitch, &t);
         draw_nav_cube(ui, &painter, rect, &t);
 
@@ -180,25 +184,28 @@ fn draw_domain(
     yaw: f32,
     pitch: f32,
     t: &theme::Tokens,
+    fill_faces: bool,
 ) {
     let corners: Vec<[f32; 3]> = (0..8).map(|i| corner(i, min, max)).collect();
     let light = [0.3, 0.5, 0.8];
 
-    for (indices, normal) in FACES {
-        let normal_view = view(normal, yaw, pitch);
-        if normal_view[2] <= 0.0 {
-            continue;
+    if fill_faces {
+        for (indices, normal) in FACES {
+            let normal_view = view(normal, yaw, pitch);
+            if normal_view[2] <= 0.0 {
+                continue;
+            }
+            let dot = (normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2])
+                .clamp(0.0, 1.0);
+            let shade = 0.52 + 0.48 * dot;
+            let fill = shade_color(t.body, shade);
+            let points: Vec<Pos2> = indices.iter().map(|&i| project(corners[i])).collect();
+            painter.add(egui::Shape::convex_polygon(
+                points,
+                fill,
+                Stroke::new(1.0, t.body_edge),
+            ));
         }
-        let dot =
-            (normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2]).clamp(0.0, 1.0);
-        let shade = 0.52 + 0.48 * dot;
-        let fill = shade_color(t.body, shade);
-        let points: Vec<Pos2> = indices.iter().map(|&i| project(corners[i])).collect();
-        painter.add(egui::Shape::convex_polygon(
-            points,
-            fill,
-            Stroke::new(1.0, t.body_edge),
-        ));
     }
 
     // Edges on top for a crisp wireframe.
@@ -222,6 +229,93 @@ fn draw_domain(
             Stroke::new(1.4, t.body_edge),
         );
     }
+}
+
+
+fn draw_surfaces(
+    painter: &egui::Painter,
+    project: &impl Fn([f32; 3]) -> Pos2,
+    app: &FlowForgeApp,
+    t: &theme::Tokens,
+) {
+    let light = [0.3, 0.5, 0.8];
+    let mut faces: Vec<(f32, [Pos2; 3], Color32)> = Vec::new();
+    for surface in &app.surfaces {
+        let color = surface_color(&surface.name, t);
+        for triangle in &surface.triangles {
+            let a = project(triangle[0]);
+            let b = project(triangle[1]);
+            let c = project(triangle[2]);
+            let p0 = triangle[0];
+            let p1 = triangle[1];
+            let p2 = triangle[2];
+            let u = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+            let v = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+            let normal = cross(u, v);
+            let length =
+                (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+            if length <= 1e-12 {
+                continue;
+            }
+            let normal = [
+                normal[0] / length,
+                normal[1] / length,
+                normal[2] / length,
+            ];
+            if view(normal, app.yaw, app.pitch)[2] <= 0.0 {
+                continue;
+            }
+            let dot = (normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2])
+                .abs()
+                .clamp(0.0, 1.0);
+            let centroid = [
+                (p0[0] + p1[0] + p2[0]) / 3.0,
+                (p0[1] + p1[1] + p2[1]) / 3.0,
+                (p0[2] + p1[2] + p2[2]) / 3.0,
+            ];
+            let depth = view(centroid, app.yaw, app.pitch)[2];
+            faces.push((
+                depth,
+                [a, b, c],
+                shade_color(color, 0.55 + 0.45 * dot),
+            ));
+        }
+    }
+    faces.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    for (_, points, color) in faces {
+        painter.add(egui::Shape::convex_polygon(
+            points.to_vec(),
+            color,
+            Stroke::NONE,
+        ));
+    }
+}
+
+fn surface_color(name: &str, t: &theme::Tokens) -> Color32 {
+    let name = name.to_ascii_lowercase();
+    if name.contains("blade") {
+        t.secondary
+    } else if name.contains("hub") {
+        t.accent
+    } else if name.contains("shroud") {
+        t.text_dim
+    } else if name.contains("bell") {
+        t.secondary
+    } else if name.contains("plate") {
+        t.border
+    } else if name.contains("motor") {
+        t.text_faint
+    } else {
+        t.text
+    }
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 fn shade_color(base: Color32, factor: f32) -> Color32 {
