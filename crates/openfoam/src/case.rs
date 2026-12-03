@@ -151,14 +151,19 @@ impl Case {
         let root = root.as_ref().to_path_buf();
         let mut missing = Vec::new();
 
-        let control_dict = read_dict(&root, "system/controlDict", &mut missing)?
-            .map(|raw| ControlDict { raw });
-        let fv_schemes = read_dict(&root, "system/fvSchemes", &mut missing)?
-            .map(|raw| FvSchemes { raw });
-        let fv_solution = read_dict(&root, "system/fvSolution", &mut missing)?
-            .map(|raw| FvSolution { raw });
+        let control_dict =
+            read_dict(&root, "system/controlDict", &mut missing)?.map(|raw| ControlDict { raw });
+        let fv_schemes =
+            read_dict(&root, "system/fvSchemes", &mut missing)?.map(|raw| FvSchemes { raw });
+        let fv_solution =
+            read_dict(&root, "system/fvSolution", &mut missing)?.map(|raw| FvSolution { raw });
         let transport = read_dict(&root, "constant/transportProperties", &mut missing)?;
-        let block_mesh = read_dict(&root, "constant/blockMeshDict", &mut missing)?
+        let block_mesh = read_dict(&root, "system/blockMeshDict", &mut missing)?
+            .or_else(|| {
+                read_dict(&root, "constant/blockMeshDict", &mut missing)
+                    .ok()
+                    .flatten()
+            })
             .map(BlockMeshDict::new);
 
         let mut fields = Vec::new();
@@ -176,8 +181,8 @@ impl Case {
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default();
-                    let source =
-                        std::fs::read_to_string(&path).map_err(|e| Error::io(path.display().to_string(), e))?;
+                    let source = std::fs::read_to_string(&path)
+                        .map_err(|e| Error::io(path.display().to_string(), e))?;
                     fields.push(FieldFile::new(name, parse(&source)?));
                 }
             }
@@ -213,7 +218,7 @@ impl Case {
             write_file(root, "constant/transportProperties", dict)?;
         }
         if let Some(file) = &self.block_mesh {
-            write_file(root, "constant/blockMeshDict", &file.raw)?;
+            write_file(root, "system/blockMeshDict", &file.raw)?;
         }
         for field in &self.fields {
             write_file(root, &format!("0/{}", field.name), &field.raw)?;
@@ -258,8 +263,7 @@ fn read_dict(root: &Path, rel: &str, missing: &mut Vec<String>) -> Result<Option
 fn write_file(root: &Path, rel: &str, dict: &Dict) -> Result<(), Error> {
     let path = root.join(rel);
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| Error::io(parent.display().to_string(), e))?;
+        std::fs::create_dir_all(parent).map_err(|e| Error::io(parent.display().to_string(), e))?;
     }
     std::fs::write(&path, write(dict)).map_err(|e| Error::io(path.display().to_string(), e))
 }

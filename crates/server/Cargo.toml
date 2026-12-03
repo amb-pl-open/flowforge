@@ -1,0 +1,20 @@
+[package]
+name = "flowforge-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "flowforge-server"
+path = "src/main.rs"
+
+[lib]
+name = "flowforge_server"
+path = "src/lib.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tiny_http = "0.12"

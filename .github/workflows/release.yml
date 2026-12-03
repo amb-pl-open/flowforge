@@ -1,0 +1,63 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            os: ubuntu-latest
+            artifact: flowforge-linux-x86_64
+            binary: target/release/flowforge
+          - name: Windows x86_64
+            os: windows-latest
+            artifact: flowforge-windows-x86_64
+            binary: target/release/flowforge.exe
+          - name: macOS universal
+            os: macos-14
+            artifact: flowforge-macos
+            binary: target/release/flowforge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build desktop
+        run: cargo build --release -p flowforge-desktop
+      - name: Build server (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo build --release -p flowforge-server
+      - name: Stage
+        shell: bash
+        run: |
+          mkdir -p stage
+          cp "${{ matrix.binary }}" stage/
+          if [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
+            cp target/release/flowforge-server stage/
+          fi
+          cp LICENSE README.md stage/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: stage
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/**/*
+          generate_release_notes: true

@@ -10,7 +10,7 @@ mod viewport;
 
 use std::path::PathBuf;
 
-use flowforge_backend::{Backend, Run, RunEvent, RunRequest};
+use flowforge_backend::{Backend, BackendMode, Run, RunEvent, RunRequest};
 use flowforge_openfoam::{
     parse, BlockMeshDict, Case, ControlDict, FieldFile, FvSchemes, FvSolution,
 };
@@ -73,6 +73,50 @@ impl Residuals {
     }
 }
 
+/// Options for starting the app in a known state (screenshots, demos, tests).
+#[derive(Clone, Debug, Default)]
+pub struct Startup {
+    pub workspace: Option<Workspace>,
+    pub backend: Option<BackendMode>,
+    pub remote_url: Option<String>,
+    pub remote_case: Option<String>,
+    pub remote_token: Option<String>,
+    pub case_dir: Option<PathBuf>,
+    pub dark: Option<bool>,
+    pub run: bool,
+}
+
+impl Startup {
+    pub fn from_env() -> Self {
+        let mut startup = Self::default();
+        if let Ok(value) = std::env::var("FLOWFORGE_WORKSPACE") {
+            startup.workspace = Workspace::ALL
+                .iter()
+                .copied()
+                .find(|workspace| workspace.label().eq_ignore_ascii_case(&value));
+        }
+        if let Ok(value) = std::env::var("FLOWFORGE_BACKEND") {
+            startup.backend = match value.to_ascii_lowercase().as_str() {
+                "demo" => Some(BackendMode::Demo),
+                "local" => Some(BackendMode::Local),
+                "remote" => Some(BackendMode::Remote),
+                _ => None,
+            };
+        }
+        startup.remote_url = std::env::var("FLOWFORGE_REMOTE_URL").ok();
+        startup.remote_case = std::env::var("FLOWFORGE_REMOTE_CASE").ok();
+        startup.remote_token = std::env::var("FLOWFORGE_REMOTE_TOKEN").ok();
+        startup.case_dir = std::env::var_os("FLOWFORGE_CASE").map(PathBuf::from);
+        startup.dark = std::env::var("FLOWFORGE_THEME")
+            .ok()
+            .map(|value| !value.eq_ignore_ascii_case("light"));
+        startup.run = std::env::var("FLOWFORGE_AUTORUN")
+            .map(|value| matches!(value.as_str(), "1" | "true" | "yes"))
+            .unwrap_or(false);
+        startup
+    }
+}
+
 pub struct FlowForgeApp {
     pub workspace: Workspace,
     pub dark: bool,
@@ -81,7 +125,10 @@ pub struct FlowForgeApp {
     pub case_path: String,
     pub backend: Backend,
     pub remote_url: String,
+    pub remote_case: String,
+    pub remote_token: String,
     pub run: Option<Run>,
+    pub last_success: Option<bool>,
     pub residuals: Residuals,
     pub log: Vec<String>,
     pub status: String,
@@ -102,6 +149,10 @@ pub struct FlowForgeApp {
 
 impl FlowForgeApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        Self::with_startup(cc, Startup::from_env())
+    }
+
+    pub fn with_startup(cc: &eframe::CreationContext<'_>, startup: Startup) -> Self {
         theme::set_dark(true);
         theme::apply(&cc.egui_ctx);
 
@@ -125,14 +176,17 @@ impl FlowForgeApp {
             .map(|f| f.name.clone())
             .unwrap_or_else(|| "p".into());
 
-        Self {
+        let mut app = Self {
             workspace: Workspace::Mesh,
             dark: true,
             case_name: "Channel (demo)".into(),
             case_path: "(demo case)".into(),
             backend: Backend::new(),
             remote_url: "http://127.0.0.1:8080".into(),
+            remote_case: String::new(),
+            remote_token: String::new(),
             run: None,
+            last_success: None,
             residuals: Residuals::default(),
             log: vec!["Loaded demo case: channel with inlet, outlet and walls.".into()],
             status: "Ready. Demo backend — no OpenFOAM required.".into(),
@@ -150,7 +204,120 @@ impl FlowForgeApp {
             zoom: 1.0,
             command: String::new(),
             case,
+        };
+        app.apply_startup(startup);
+        app
+    }
+
+    fn apply_startup(&mut self, startup: Startup) {
+        if let Some(workspace) = startup.workspace {
+            self.workspace = workspace;
         }
+        if let Some(backend) = startup.backend {
+            self.backend.config.mode = backend;
+        }
+        if let Some(url) = startup.remote_url {
+            self.remote_url = url;
+            self.backend.config.remote_url = self.remote_url.clone();
+        }
+        if let Some(case) = startup.remote_case {
+            self.remote_case = case;
+        }
+        if let Some(token) = startup.remote_token {
+            self.remote_token = token;
+            self.backend.config.remote_token = self.remote_token.clone();
+        }
+        if let Some(dark) = startup.dark {
+            self.dark = dark;
+            theme::set_dark(dark);
+        }
+        if let Some(path) = startup.case_dir {
+            self.open_case(path);
+        }
+        if startup.run {
+            self.start_run();
+        }
+    }
+
+    /// Load an OpenFOAM case from a directory.
+    pub fn open_case(&mut self, path: impl Into<PathBuf>) {
+        let path = path.into();
+        match Case::load(&path) {
+            Ok(case) => {
+                self.case = case;
+                self.case_name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("OpenFOAM case")
+                    .to_owned();
+                self.case_path = path.display().to_string();
+                self.sync_from_case();
+                self.log.push(format!("Opened case {}", path.display()));
+                self.status = format!("Opened {}", self.case_name);
+                self.residuals.clear();
+                self.last_success = None;
+            }
+            Err(err) => {
+                self.status = format!("Could not open case: {err}");
+                self.log.push(self.status.clone());
+            }
+        }
+    }
+
+    /// Save the current case to `case_path` (or a new directory).
+    pub fn save_case(&mut self, path: Option<PathBuf>) {
+        let path = path.unwrap_or_else(|| PathBuf::from(&self.case_path));
+        if path.starts_with("(") {
+            self.status = "Choose a case folder before saving.".into();
+            return;
+        }
+        match self.case.save(&path) {
+            Ok(()) => {
+                self.case_path = path.display().to_string();
+                self.status = format!("Saved case to {}", path.display());
+                self.log.push(self.status.clone());
+            }
+            Err(err) => {
+                self.status = format!("Could not save case: {err}");
+                self.log.push(self.status.clone());
+            }
+        }
+    }
+
+    /// Replace the current case with the built-in channel demo.
+    pub fn load_demo(&mut self) {
+        self.case = demo_case();
+        self.case_name = "Channel (demo)".into();
+        self.case_path = "(demo case)".into();
+        self.sync_from_case();
+        self.residuals.clear();
+        self.last_success = None;
+        self.log.push("Loaded the built-in channel demo.".into());
+        self.status = "Demo case loaded.".into();
+    }
+
+    fn sync_from_case(&mut self) {
+        self.application = self
+            .case
+            .control_dict
+            .as_ref()
+            .and_then(|c| c.application())
+            .unwrap_or("simpleFoam")
+            .to_owned();
+        self.end_time = self
+            .case
+            .control_dict
+            .as_ref()
+            .and_then(|c| c.end_time())
+            .map(flowforge_openfoam::ast::format_number)
+            .unwrap_or_else(|| "2000".into());
+        self.selected_patch = self.case.patch_names().first().cloned();
+        self.bc_field = self
+            .case
+            .fields
+            .first()
+            .map(|f| f.name.clone())
+            .unwrap_or_else(|| "p".into());
     }
 
     pub fn is_running(&self) -> bool {
@@ -164,12 +331,19 @@ impl FlowForgeApp {
     }
 
     pub fn start_run(&mut self) {
+        let case_dir = match self.backend.config.mode {
+            BackendMode::Demo => String::new(),
+            BackendMode::Remote => self.remote_case.clone(),
+            BackendMode::Local => {
+                if self.case_path.starts_with('(') {
+                    String::new()
+                } else {
+                    self.case_path.clone()
+                }
+            }
+        };
         let request = RunRequest {
-            case_dir: if self.case_path.starts_with('(') {
-                String::new()
-            } else {
-                self.case_path.clone()
-            },
+            case_dir,
             solver: self.application.clone(),
             label: self.case_name.clone(),
         };
@@ -223,6 +397,7 @@ impl FlowForgeApp {
                     value,
                 } => self.residuals.push(iteration, field, value),
                 RunEvent::Done { success } => {
+                    self.last_success = Some(success);
                     self.status = if success {
                         "Run complete — converged.".into()
                     } else {

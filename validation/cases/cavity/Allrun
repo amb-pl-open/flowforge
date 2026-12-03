@@ -1,0 +1,5 @@
+#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+blockMesh > log.blockMesh 2>&1 || { tail -20 log.blockMesh; exit 1; }
+simpleFoam > log.simpleFoam 2>&1 || { tail -30 log.simpleFoam; exit 1; }
+echo "cavity done"

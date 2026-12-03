@@ -1,0 +1,29 @@
+name: Feature request
+description: Suggest an improvement or a new capability.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do that FlowForge does not support yet?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: How you would like it to work, if you have a design in mind.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Case model / dictionaries
+        - Boundary conditions
+        - Mesh
+        - Solve / backends
+        - Results / post-processing
+        - Web build
+        - Documentation
+        - Packaging

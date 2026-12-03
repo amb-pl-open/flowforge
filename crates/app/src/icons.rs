@@ -55,7 +55,12 @@ pub fn paint(painter: &Painter, icon: Icon, center: Pos2, size: f32, color: Colo
             line(p(0.75, 0.4), p(0.0, 0.8));
         }
         Icon::Plane => {
-            poly(vec![p(-0.75, -0.3), p(0.15, -0.65), p(0.8, 0.1), p(-0.1, 0.45)]);
+            poly(vec![
+                p(-0.75, -0.3),
+                p(0.15, -0.65),
+                p(0.8, 0.1),
+                p(-0.1, 0.45),
+            ]);
         }
         Icon::Grid => {
             for i in -1..=1 {
@@ -154,7 +159,11 @@ pub fn paint(painter: &Painter, icon: Icon, center: Pos2, size: f32, color: Colo
         }
         Icon::Moon => {
             painter.circle_filled(center, s * 0.36, color);
-            painter.circle_filled(center + Vec2::new(s * 0.18, -s * 0.12), s * 0.3, Color32::TRANSPARENT);
+            painter.circle_filled(
+                center + Vec2::new(s * 0.18, -s * 0.12),
+                s * 0.3,
+                Color32::TRANSPARENT,
+            );
             // Draw a dark cut-out using the panel colour is not available here; outline instead.
             painter.circle_stroke(center, s * 0.36, stroke);
         }
@@ -196,7 +205,12 @@ pub fn paint(painter: &Painter, icon: Icon, center: Pos2, size: f32, color: Colo
             line(p(-0.6, 0.6), p(-0.3, 0.5));
         }
         Icon::Slice => {
-            poly(vec![p(-0.75, -0.4), p(0.15, -0.7), p(0.8, 0.1), p(-0.1, 0.4)]);
+            poly(vec![
+                p(-0.75, -0.4),
+                p(0.15, -0.7),
+                p(0.8, 0.1),
+                p(-0.1, 0.4),
+            ]);
             line(p(-0.45, -0.55), p(0.45, 0.25));
         }
         Icon::Flow => {
@@ -214,9 +228,20 @@ pub fn paint(painter: &Painter, icon: Icon, center: Pos2, size: f32, color: Colo
         }
         Icon::Select => {
             let rect = egui::Rect::from_min_max(p(-0.7, -0.6), p(0.45, 0.45));
-            painter.rect_stroke(rect, egui::CornerRadius::same(1), stroke, egui::StrokeKind::Middle);
+            painter.rect_stroke(
+                rect,
+                egui::CornerRadius::same(1),
+                stroke,
+                egui::StrokeKind::Middle,
+            );
             painter.add(Shape::convex_polygon(
-                vec![p(0.2, 0.2), p(0.8, 0.35), p(0.45, 0.5), p(0.55, 0.8), p(0.35, 0.55)],
+                vec![
+                    p(0.2, 0.2),
+                    p(0.8, 0.35),
+                    p(0.45, 0.5),
+                    p(0.55, 0.8),
+                    p(0.35, 0.55),
+                ],
                 color,
                 Stroke::NONE,
             ));
@@ -227,7 +252,14 @@ pub fn paint(painter: &Painter, icon: Icon, center: Pos2, size: f32, color: Colo
             line(center, center + Vec2::new(s * 0.18, s * 0.05));
         }
         Icon::Filter => {
-            poly(vec![p(-0.75, -0.55), p(0.75, -0.55), p(0.2, 0.05), p(0.2, 0.7), p(-0.2, 0.45), p(-0.2, 0.05)]);
+            poly(vec![
+                p(-0.75, -0.55),
+                p(0.75, -0.55),
+                p(0.2, 0.05),
+                p(0.2, 0.7),
+                p(-0.2, 0.45),
+                p(-0.2, 0.05),
+            ]);
         }
         Icon::Scale => {
             line(p(-0.8, 0.0), p(0.8, 0.0));

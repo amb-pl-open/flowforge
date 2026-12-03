@@ -244,20 +244,13 @@ pub fn apply(ctx: &egui::Context) {
 /// A filled label chip (used for statuses and step numbers).
 pub fn chip(ui: &mut egui::Ui, text: &str, fill: Color32, ink: Color32) {
     let t = Tokens::get();
-    let galley = ui.painter().layout_no_wrap(
-        text.to_owned(),
-        egui::FontId::proportional(11.0),
-        ink,
-    );
+    let galley =
+        ui.painter()
+            .layout_no_wrap(text.to_owned(), egui::FontId::proportional(11.0), ink);
     let pad = egui::vec2(8.0, 3.0);
-    let (rect, _) =
-        ui.allocate_exact_size(galley.size() + pad * 2.0, egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(galley.size() + pad * 2.0, egui::Sense::hover());
     ui.painter()
         .rect_filled(rect, egui::CornerRadius::same(RADIUS as u8), fill);
-    ui.painter().galley(
-        rect.min + pad,
-        galley,
-        ink,
-    );
+    ui.painter().galley(rect.min + pad, galley, ink);
     let _ = t;
 }
