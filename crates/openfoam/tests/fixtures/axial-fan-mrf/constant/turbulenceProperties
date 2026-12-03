@@ -1,0 +1,24 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  FlowForge test fixture: a generic axial fan in a round duct.
+  All names and values are invented for testing; this is not a real product.
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    location    "constant";
+    object      turbulenceProperties;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+simulationType RAS;
+
+RAS
+{
+    RASModel        kOmegaSST;
+    turbulence      on;
+    printCoeffs     on;
+}
+
+// ************************************************************************* //
