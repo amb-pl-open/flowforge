@@ -50,7 +50,10 @@ pub fn central(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
         let screen_center = rect.center() + Vec2::new(0.0, rect.height() * 0.04);
         let project = |p: [f32; 3]| {
             let v = view(p, app.yaw, app.pitch);
-            Pos2::new(screen_center.x + v[0] * scale, screen_center.y + v[1] * scale)
+            Pos2::new(
+                screen_center.x + v[0] * scale,
+                screen_center.y + v[1] * scale,
+            )
         };
 
         if app.show_grid {
@@ -186,8 +189,8 @@ fn draw_domain(
         if normal_view[2] <= 0.0 {
             continue;
         }
-        let dot = (normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2])
-            .clamp(0.0, 1.0);
+        let dot =
+            (normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2]).clamp(0.0, 1.0);
         let shade = 0.52 + 0.48 * dot;
         let fill = shade_color(t.body, shade);
         let points: Vec<Pos2> = indices.iter().map(|&i| project(corners[i])).collect();
@@ -200,8 +203,18 @@ fn draw_domain(
 
     // Edges on top for a crisp wireframe.
     let edges = [
-        (0, 1), (1, 3), (3, 2), (2, 0), (4, 5), (5, 7), (7, 6), (6, 4),
-        (0, 4), (1, 5), (2, 6), (3, 7),
+        (0, 1),
+        (1, 3),
+        (3, 2),
+        (2, 0),
+        (4, 5),
+        (5, 7),
+        (7, 6),
+        (6, 4),
+        (0, 4),
+        (1, 5),
+        (2, 6),
+        (3, 7),
     ];
     for (a, b) in edges {
         painter.line_segment(

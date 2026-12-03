@@ -1,0 +1,9 @@
+[build]
+target = "apps/web/index.html"
+dist = "dist"
+filehash = true
+
+[serve]
+addresses = ["127.0.0.1"]
+port = 8081
+open = false

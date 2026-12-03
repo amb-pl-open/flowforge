@@ -4,3 +4,6 @@
 *.bak
 *.rs.bak
 .DS_Store
+/dist
+*.bak-*
+*.bak_t020

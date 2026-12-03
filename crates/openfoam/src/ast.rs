@@ -149,7 +149,13 @@ impl Value {
             Value::Word(s) => s.clone(),
             Value::Quoted(s) => format!("\"{s}\""),
             Value::Number(_, s) => s.clone(),
-            Value::Bool(b) => if *b { "on".into() } else { "off".into() },
+            Value::Bool(b) => {
+                if *b {
+                    "on".into()
+                } else {
+                    "off".into()
+                }
+            }
             Value::List(items) => format!("({} items)", items.len()),
             Value::Bracket(items) => format!("[{} items]", items.len()),
             Value::Dict(d) => format!("{{{} entries}}", d.entries.len()),

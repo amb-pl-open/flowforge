@@ -1,0 +1,23 @@
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #1c1f26;
+  color: #dee2e8;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+#flowforge_canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+noscript {
+  display: block;
+  padding: 2rem;
+}

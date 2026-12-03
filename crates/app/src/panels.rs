@@ -55,6 +55,28 @@ fn workspace_blurb(workspace: Workspace) -> &'static str {
 }
 
 fn geometry(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
+    section_header(ui, "CASE");
+    let path = app.case_path.clone();
+    ui.add(
+        TextEdit::singleline(&mut app.case_path)
+            .desired_width(f32::INFINITY)
+            .hint_text("case folder"),
+    );
+    ui.horizontal(|ui| {
+        if ui.button("Open").clicked() {
+            app.open_case(path.clone());
+        }
+        if ui.button("Save").clicked() {
+            app.save_case(None);
+        }
+        if ui.button("Demo case").clicked() {
+            app.load_demo();
+        }
+    });
+    ui.label(crate::muted(
+        "Open a case folder containing system/, constant/ and 0/.",
+    ));
+
     section_header(ui, "Domain");
     let (dimensions, vertices) = match &app.case.block_mesh {
         Some(mesh) => {
@@ -97,9 +119,11 @@ fn geometry(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
     });
 
     section_header(ui, "Units");
-    ui.label(RichText::new("Lengths are metres; velocities m/s; pressure m²/s².")
-        .size(11.0)
-        .color(theme::Tokens::get().text_dim));
+    ui.label(
+        RichText::new("Lengths are metres; velocities m/s; pressure m²/s².")
+            .size(11.0)
+            .color(theme::Tokens::get().text_dim),
+    );
 }
 
 fn mesh(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
@@ -156,7 +180,7 @@ fn mesh(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
     });
     ui.add_space(4.0);
     ui.label(crate::muted(
-        "blockMesh reads constant/blockMeshDict and writes constant/polyMesh.",
+        "blockMesh reads system/blockMeshDict and writes constant/polyMesh.",
     ));
 }
 
@@ -171,11 +195,7 @@ fn physics(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
             .selected_text(app.application.clone())
             .show_ui(ui, |ui| {
                 for application in applications {
-                    ui.selectable_value(
-                        &mut app.application,
-                        application.to_string(),
-                        application,
-                    );
+                    ui.selectable_value(&mut app.application, application.to_string(), application);
                 }
             });
     });
@@ -249,7 +269,10 @@ fn boundaries(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
     section_header(ui, "Patch");
     for name in &patches {
         let selected = app.selected_patch.as_deref() == Some(name.as_str());
-        if ui.selectable_label(selected, RichText::new(name).size(11.5)).clicked() {
+        if ui
+            .selectable_label(selected, RichText::new(name).size(11.5))
+            .clicked()
+        {
             app.selected_patch = Some(name.clone());
         }
     }
@@ -259,7 +282,12 @@ fn boundaries(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
     };
 
     section_header(ui, "Condition");
-    let fields: Vec<String> = app.case.fields.iter().map(|field| field.name.clone()).collect();
+    let fields: Vec<String> = app
+        .case
+        .fields
+        .iter()
+        .map(|field| field.name.clone())
+        .collect();
     ui.horizontal(|ui| {
         ui.label(RichText::new("field").size(11.0).color(t.text_dim));
         egui::ComboBox::from_id_salt("ff_bc_field")
@@ -366,7 +394,25 @@ fn solve(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
             ui.label(RichText::new("url").size(11.0).color(t.text_dim));
             ui.add(TextEdit::singleline(&mut app.remote_url).desired_width(220.0));
         });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("case").size(11.0).color(t.text_dim));
+            ui.add(
+                TextEdit::singleline(&mut app.remote_case)
+                    .desired_width(220.0)
+                    .hint_text("case folder on the server"),
+            );
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("token").size(11.0).color(t.text_dim));
+            ui.add(
+                TextEdit::singleline(&mut app.remote_token)
+                    .desired_width(220.0)
+                    .password(true)
+                    .hint_text("optional bearer token"),
+            );
+        });
         app.backend.config.remote_url = app.remote_url.clone();
+        app.backend.config.remote_token = app.remote_token.clone();
     }
     if app.backend.config.mode == BackendMode::Local {
         ui.horizontal(|ui| {
@@ -379,11 +425,9 @@ fn solve(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
     kv(ui, "solver", &app.application);
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        let run = egui::Button::new(
-            RichText::new("▶  Run").size(12.5).color(Color32::WHITE),
-        )
-        .fill(t.secondary)
-        .min_size(Vec2::new(96.0, 28.0));
+        let run = egui::Button::new(RichText::new("▶  Run").size(12.5).color(Color32::WHITE))
+            .fill(t.secondary)
+            .min_size(Vec2::new(96.0, 28.0));
         if ui.add_enabled(!app.is_running(), run).clicked() {
             app.start_run();
         }
@@ -402,15 +446,29 @@ fn solve(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
 
 fn results(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
     let t = theme::Tokens::get();
-    section_header(ui, "Post-processing");
+    section_header(ui, "Results");
     ui.label(
-        RichText::new("Contour, slice and streamline views, plus a ParaView bridge, land in M6.")
-            .size(11.0)
-            .color(t.text_dim),
+        RichText::new(
+            "Residual convergence and run status. Contours, slices and streamlines are the next \
+             milestone; use foamToVTK for ParaView today.",
+        )
+        .size(11.0)
+        .color(t.text_dim),
     );
-    ui.add_space(8.0);
+    ui.add_space(4.0);
 
     section_header(ui, "Last run");
+    if let Some(success) = app.last_success {
+        kv(
+            ui,
+            "status",
+            if success {
+                "converged"
+            } else {
+                "finished with errors"
+            },
+        );
+    }
     kv(ui, "iteration", &app.residuals.last_iteration.to_string());
     kv(ui, "fields", &app.residuals.series.len().to_string());
     if let Some((name, points)) = app.residuals.series.first() {
@@ -419,13 +477,16 @@ fn results(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
         }
     }
 
+    section_header(ui, "Residuals");
+    residual_chart(ui, &app.residuals);
+
     ui.add_space(10.0);
     ui.horizontal(|ui| {
-        if ui.button("Open in ParaView").clicked() {
-            app.status = "ParaView bridge lands in M6.".into();
+        if ui.button("Run again").clicked() {
+            app.start_run();
         }
         if ui.button("Export VTK").clicked() {
-            app.status = "VTK export lands in M6.".into();
+            app.status = "VTK export is on the roadmap; ParaView reads the case directly.".into();
         }
     });
 }
@@ -438,7 +499,7 @@ fn backend_hint(mode: BackendMode) -> &'static str {
     }
 }
 
-fn residual_chart(ui: &mut egui::Ui, residuals: &Residuals) {
+pub(crate) fn residual_chart(ui: &mut egui::Ui, residuals: &Residuals) {
     let t = theme::Tokens::get();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 190.0), Sense::hover());
     let painter = ui.painter();
@@ -564,7 +625,10 @@ fn log_view(ui: &mut egui::Ui, log: &[String]) {
     for (index, line) in tail.iter().enumerate() {
         let clipped: String = line.chars().take(72).collect();
         painter.text(
-            Pos2::new(rect.left() + 6.0, rect.top() + 4.0 + index as f32 * line_height),
+            Pos2::new(
+                rect.left() + 6.0,
+                rect.top() + 4.0 + index as f32 * line_height,
+            ),
             Align2::LEFT_TOP,
             clipped,
             FontId::monospace(9.0),

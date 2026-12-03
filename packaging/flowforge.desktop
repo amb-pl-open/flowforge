@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=FlowForge
+GenericName=OpenFOAM workbench
+Comment=Open, edit and run OpenFOAM cases
+Exec=flowforge
+Icon=flowforge
+Terminal=false
+Categories=Science;Engineering;
+Keywords=CFD;OpenFOAM;simulation;
+StartupWMClass=FlowForge

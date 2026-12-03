@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/theme",
     "crates/openfoam",
+    "crates/server",
     "crates/backend",
     "crates/app",
     "apps/desktop",
@@ -12,8 +13,10 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-license = "Proprietary"
-authors = ["FlowForge"]
+license = "Apache-2.0"
+authors = ["FlowForge contributors"]
+repository = "https://github.com/amb-pl-open/flowforge"
+homepage = "https://github.com/amb-pl-open/flowforge"
 
 [workspace.dependencies]
 egui = "0.37"

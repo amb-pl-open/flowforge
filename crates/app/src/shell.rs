@@ -16,9 +16,14 @@ pub fn app_bar(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
         .frame(frame)
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
-                let (icon_rect, _) =
-                    ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                icons::paint(ui.painter(), Icon::Box3d, icon_rect.center(), 18.0, t.accent);
+                let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+                icons::paint(
+                    ui.painter(),
+                    Icon::Box3d,
+                    icon_rect.center(),
+                    18.0,
+                    t.accent,
+                );
                 ui.label(
                     RichText::new("FlowForge")
                         .strong()
@@ -50,7 +55,8 @@ pub fn app_bar(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
                         .small_button(RichText::new("Help").size(11.0).color(t.app_bar_text))
                         .clicked()
                     {
-                        app.status = "Help lives in docs/ — architecture, plan and design language.".into();
+                        app.status =
+                            "Help lives in docs/ — architecture, plan and design language.".into();
                     }
                     ui.add_space(4.0);
                     ui.label(RichText::new("v0.1").size(10.0).color(t.text_faint));
@@ -71,9 +77,11 @@ pub fn ribbon(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
             ui.horizontal(|ui| {
                 for ws in Workspace::ALL {
                     let active = app.workspace == ws;
-                    let text = RichText::new(ws.label())
-                        .size(12.0)
-                        .color(if active { t.text } else { t.text_dim });
+                    let text = RichText::new(ws.label()).size(12.0).color(if active {
+                        t.text
+                    } else {
+                        t.text_dim
+                    });
                     if ui.selectable_label(active, text).clicked() {
                         app.workspace = ws;
                     }
@@ -86,7 +94,8 @@ pub fn ribbon(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
                 for (index, (group, tools)) in groups.iter().enumerate() {
                     if index > 0 {
                         ui.add_space(6.0);
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, 52.0), Sense::hover());
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(1.0, 52.0), Sense::hover());
                         ui.painter().rect_filled(rect, CornerRadius::ZERO, t.border);
                         ui.add_space(6.0);
                     }
@@ -121,9 +130,7 @@ pub fn status_bar(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
                         .desired_width(260.0)
                         .hint_text("Type a command…"),
                 );
-                if response.lost_focus()
-                    && ui.input(|input| input.key_pressed(egui::Key::Enter))
-                {
+                if response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
                     let command = app.command.trim().to_owned();
                     if !command.is_empty() {
                         app.status = format!("Unknown command: {command}");
@@ -193,7 +200,12 @@ pub(crate) fn tool_button(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::R
 pub(crate) fn section_header(ui: &mut egui::Ui, title: &str) {
     let t = theme::Tokens::get();
     ui.add_space(6.0);
-    ui.label(RichText::new(title.to_uppercase()).size(10.0).strong().color(t.text_dim));
+    ui.label(
+        RichText::new(title.to_uppercase())
+            .size(10.0)
+            .strong()
+            .color(t.text_dim),
+    );
     let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), Sense::hover());
     ui.painter().rect_filled(rect, CornerRadius::ZERO, t.border);
     ui.add_space(4.0);
@@ -220,11 +232,11 @@ fn tools_for(workspace: Workspace) -> Vec<(&'static str, Vec<(&'static str, Icon
                     ("Box", Icon::Box3d),
                 ],
             ),
+            ("MODIFY", vec![("Scale", Icon::Scale), ("Move", Icon::Move)]),
             (
-                "MODIFY",
-                vec![("Scale", Icon::Scale), ("Move", Icon::Move)],
+                "SELECT",
+                vec![("Select", Icon::Select), ("Filter", Icon::Filter)],
             ),
-            ("SELECT", vec![("Select", Icon::Select), ("Filter", Icon::Filter)]),
         ],
         Workspace::Mesh => vec![
             (
@@ -254,10 +266,7 @@ fn tools_for(workspace: Workspace) -> Vec<(&'static str, Vec<(&'static str, Icon
                     ("Walls", Icon::Wall),
                 ],
             ),
-            (
-                "ASSIGN",
-                vec![("Type", Icon::Gear), ("Values", Icon::Edit)],
-            ),
+            ("ASSIGN", vec![("Type", Icon::Gear), ("Values", Icon::Edit)]),
         ],
         Workspace::Solve => vec![
             ("RUN", vec![("Run", Icon::Play), ("Stop", Icon::Stop)]),

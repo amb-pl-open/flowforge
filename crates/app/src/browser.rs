@@ -22,13 +22,23 @@ pub fn panel(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
         .resizable(false)
         .frame(frame)
         .show(ui, |ui| {
-            ui.label(RichText::new("BROWSER").size(10.0).strong().color(t.text_dim));
+            ui.label(
+                RichText::new("BROWSER")
+                    .size(10.0)
+                    .strong()
+                    .color(t.text_dim),
+            );
             ui.add_space(6.0);
 
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.label(RichText::new(&case_name).strong().size(12.0).color(t.accent));
+                    ui.label(
+                        RichText::new(&case_name)
+                            .strong()
+                            .size(12.0)
+                            .color(t.accent),
+                    );
                     ui.add_space(6.0);
 
                     section(ui, "system", &t);

@@ -78,11 +78,21 @@ libs ( "libA.so" "libB.so" );
 "#;
         let dict = round_trip(source);
         assert_eq!(
-            dict.get_dict("solvers").and_then(|s| s.get_dict("p")).and_then(|p| p.get_str("solver")),
+            dict.get_dict("solvers")
+                .and_then(|s| s.get_dict("p"))
+                .and_then(|p| p.get_str("solver")),
             Some("PCG")
         );
-        assert_eq!(dict.get("dimensions").and_then(Value::as_list).map(|l| l.len()), Some(7));
-        assert_eq!(dict.get("libs").and_then(Value::as_list).map(|l| l.len()), Some(2));
+        assert_eq!(
+            dict.get("dimensions")
+                .and_then(Value::as_list)
+                .map(|l| l.len()),
+            Some(7)
+        );
+        assert_eq!(
+            dict.get("libs").and_then(Value::as_list).map(|l| l.len()),
+            Some(2)
+        );
     }
 
     #[test]
@@ -223,7 +233,10 @@ SIMPLE { nCorrectors 2; }
         case.save(&out).unwrap();
 
         let reloaded = Case::load(&out).unwrap();
-        assert_eq!(reloaded.control_dict.as_ref().unwrap().end_time(), Some(250.0));
+        assert_eq!(
+            reloaded.control_dict.as_ref().unwrap().end_time(),
+            Some(250.0)
+        );
         assert_eq!(
             reloaded.field("p").unwrap().patch_type("inlet"),
             Some("zeroGradient")
@@ -239,10 +252,8 @@ SIMPLE { nCorrectors 2; }
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "flowforge-{tag}-{}-{nanos}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("flowforge-{tag}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

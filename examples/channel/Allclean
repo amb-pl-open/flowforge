@@ -1,0 +1,6 @@
+#!/bin/sh
+# Remove everything Allrun generates, leaving the source case untouched.
+cd "$(dirname "$0")" || exit 1
+rm -rf constant/polyMesh
+rm -rf [1-9]* [1-9]*.[0-9]*
+rm -f log.*
