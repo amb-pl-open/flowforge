@@ -42,14 +42,28 @@ see the interface without a case on disk.
 ### Geometry
 
 The domain size and vertex count come from `blockMeshDict`, plus the case folder controls and
-a short units reminder. Geometry import is planned; for now, prepare the case in your mesher
-or with OpenFOAM utilities.
+a short units reminder.
+
+**Import geometry** copies an STL (ASCII or binary) into `constant/triSurface/` after checking
+that it parses, and draws it in the viewport. That is where `snappyHexMesh` looks for it; the
+case still needs a `system/snappyHexMeshDict` that names the surface. STEP and other CAD formats
+are exported to STL first, one file per surface region you want as a separate patch.
 
 ### Mesh
 
-Shows the `blockMesh` summary: cells, blocks, vertices and every patch with its type and face
-count. **Run blockMesh** and **Check mesh** are wired to the selected backend in the next
-milestone; until then run `blockMesh` from a terminal or through the run button.
+Shows the `blockMesh` summary (cells, blocks, vertices, every patch with its type and face
+count) and the meshing method the case supports:
+
+- `blockMeshDict` only: `blockMesh`.
+- with `snappyHexMeshDict`: `blockMesh` → `surfaceFeatureExtract` (when its dictionary exists)
+  → `snappyHexMesh -overwrite`.
+
+**Generate mesh** runs those steps and then `checkMesh` on the selected backend (Local or
+Remote; Demo only simulates them). **Check mesh** runs `checkMesh` alone. The **Quality**
+section shows checkMesh's verdict (Mesh OK / failed checks), cell, face and point counts, maximum
+non-orthogonality, skewness and aspect ratio against the usual guide values, and every `***`
+failure line in checkMesh's own words. The ribbon's blockMesh, Snappy and Quality buttons do the
+same.
 
 ### Physics
 
@@ -57,7 +71,8 @@ milestone; until then run `blockMesh` from a terminal or through the run button.
 - **End time**: written to `controlDict`.
 - **Turbulence**: `laminar`, `kEpsilon`, `kOmegaSST`, `SpalartAllmaras` (the choice is shown;
   writing the matching `turbulenceProperties` and fields is in progress).
-- **Fluid properties**: `nu` and `rho`, written to `transportProperties`.
+- **Materials**: a small library (air and water at common temperatures) fills `nu` and `rho`.
+- **Fluid properties**: `nu` and `rho`, read from and written to `transportProperties`.
 - **Discretisation**: the first entry of each scheme category is shown read-only.
 
 ### Boundaries
@@ -69,20 +84,33 @@ The edit survives a save and reopen.
 ### Solve
 
 - **Backend**: Demo, Local or Remote.
-- **Local**: runs `blockMesh && <solver>` in the case folder, sourcing an OpenFOAM
-  `etc/bashrc` (newest installation, or `FLOWFORGE_FOAM_BASHRC`).
+- **Local**: runs the solver in the case folder, sourcing an OpenFOAM `etc/bashrc` (newest
+  installation, or `FLOWFORGE_FOAM_BASHRC`). If the case was edited in the app, it is saved
+  first; an unchanged case is run exactly as it is on disk.
+- **Generate mesh before solving**: ticked when the case has no `constant/polyMesh` yet; untick
+  it to keep an existing (for example snappyHexMesh) mesh. The steps that will run are listed
+  under the checkbox.
 - **Remote**: sends the run to `flowforge-server`. Set the URL, the server-side case folder and
-  an optional bearer token.
-- **Run / Stop**: starts and cancels the run. Stop kills the process group on the local
-  runner; the remote server applies its own timeout.
+  an optional bearer token. The server runs the case folder it already has; edits made in the
+  app are not uploaded.
+- **Run / Stop**: starts and cancels the run. On the local runner Stop sends SIGTERM to the
+  whole process group (bash, the solver and any `mpirun` ranks). A remote run cannot be
+  stopped from the app yet; the server applies its own 30-minute timeout.
 - **Residuals**: one line per field, log scale, updated live.
 - **Log**: the tail of the solver output.
 
 ### Results
 
-The convergence chart, last iteration, field count, final residual and run status. Contours,
-slices, streamlines and in-app VTK export are the next milestone; use `foamToVTK` and ParaView
-in the meantime.
+- **Last run**: status, last iteration and the final residual of each field.
+- **Solution data**: the time directories and, for the latest one, each field's min, max and
+  mean (vectors as magnitude) read from the ASCII field files. Opening a case shows what is
+  already on disk; a finished run or export refreshes it. Binary or compressed fields are listed
+  as not summarised, with the reason.
+- **Export VTK**: `foamToVTK -latestTime` on the selected backend, writing `VTK/` in the case.
+- **Open in ParaView**: creates `<case>.foam` and starts `paraview` from `PATH`. Contours,
+  slices and streamlines are done there for now; the ribbon's Contour, Slice and Streamlines
+  buttons open it too.
+- **Residuals**: the convergence chart.
 
 ## Backends
 
@@ -106,7 +134,8 @@ For demos, screenshots and automated checks the desktop app reads a few environm
 | `FLOWFORGE_REMOTE_CASE` | case folder on the server |
 | `FLOWFORGE_REMOTE_TOKEN` | optional bearer token |
 | `FLOWFORGE_CASE` | local case folder to open at startup |
-| `FLOWFORGE_AUTORUN` | `1` starts a run immediately |
+| `FLOWFORGE_AUTORUN` | start a task at once: `1`/`solve`, `mesh`, `check` or `export` |
+| `FLOWFORGE_MESH_FIRST` | `0` keeps the existing mesh for an autorun solve, `1` meshes first |
 | `FLOWFORGE_THEME` | `dark` (default) or `light` |
 
 Example:

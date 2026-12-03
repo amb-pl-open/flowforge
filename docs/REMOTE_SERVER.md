@@ -38,7 +38,10 @@ OpenFOAM discovery uses `FLOWFORGE_FOAM_BASHRC` when set, otherwise the newest
 ### `GET /caps`
 
 ```json
-{"openfoam":"v2406","cores":16,"solvers":["simpleFoam","pimpleFoam","icoFoam","potentialFoam"]}
+{"openfoam":"v2406","cores":16,"solvers":["simpleFoam","pimpleFoam","icoFoam","potentialFoam"],
+ "utilities":["blockMesh","surfaceFeatureExtract","surfaceFeatures","snappyHexMesh","checkMesh",
+              "foamToVTK","decomposePar","reconstructPar","renumberMesh","potentialFoam"],
+ "flags":["-overwrite","-latestTime","-constant"]}
 ```
 
 ### `POST /runs`
@@ -49,8 +52,20 @@ Request:
 {"case_dir":"channel","solver":"simpleFoam","label":"Channel"}
 ```
 
-`case_dir` is relative to `--root` or an absolute path inside it. The server runs
-`blockMesh` and then the solver, captures stdout and stderr, and returns:
+`case_dir` is relative to `--root` or an absolute path inside it. Without `steps` the server
+runs `blockMesh` and then the solver. With `steps` it runs exactly those programs in order and
+stops at the first failure:
+
+```json
+{"case_dir":"channel","steps":["blockMesh","checkMesh"]}
+{"case_dir":"channel","steps":["simpleFoam"]}
+{"case_dir":"channel","steps":["foamToVTK -latestTime"]}
+```
+
+Each step must be a utility from `/caps` or a solver name (letters and digits ending in
+`Foam`), with only the flags listed in `/caps`; anything else is refused with HTTP 400 before
+anything runs. Each step is announced in the log with a `==> FlowForge step i/n: ...` line. The
+server captures stdout and stderr and returns:
 
 ```json
 {
@@ -62,8 +77,22 @@ Request:
 }
 ```
 
-A non-zero solver exit and a timeout (30 minutes) both return `success: false`; the log is
-always included so the failure is visible.
+A non-zero exit of any step and a timeout (30 minutes) both return `success: false`; the log
+is always included so the failure is visible. On timeout the whole process group is terminated.
+
+### `POST /results`
+
+Request: `{"case_dir":"channel"}` (same rules as `/runs`, same token). Returns the time
+directories, the latest one, `vtk` (whether `VTK/` exists) and a summary of each ASCII field
+file in the latest time directory:
+
+```json
+{"times":["0","100","126"],"latest":"126","vtk":true,
+ "fields":[{"name":"p","kind":"scalar","count":6400,"min":7.98e-05,"max":0.0209,"mean":0.0102,"uniform":false}],
+ "skipped":[]}
+```
+
+Symlinked time directories and field files are ignored so a scan cannot leave the case root.
 
 ## Security
 
@@ -72,7 +101,8 @@ always included so the failure is visible.
   itself speaks plain HTTP.
 - Do not point `--root` at a directory containing anything you would not let a solver read.
 - The server executes OpenFOAM, so treat access to `POST /runs` as access to code execution on
-  that host.
+  that host. Steps are allow-listed, but OpenFOAM dictionaries can themselves run code
+  (`#calc`, `codeStream`), so anyone who can put a case under the root can run code.
 - CORS is open (`*`) so the browser build can call it; the bearer token is the access control.
 
 ### SSH tunnel (no public port)

@@ -5,9 +5,10 @@
 //! directory on the server, and a JSON report with the log and residuals comes
 //! back. `GET /health` and `GET /caps` describe the installation.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 use std::io::{Read, Write};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -24,6 +25,8 @@ pub enum Error {
     MissingCase(String),
     #[error("invalid solver name")]
     InvalidSolver,
+    #[error("step refused: {0}")]
+    InvalidStep(String),
     #[error("could not start OpenFOAM: {0}")]
     Spawn(String),
     #[error("could not read the run log: {0}")]
@@ -64,6 +67,17 @@ pub struct RunRequest {
     pub solver: String,
     #[serde(default)]
     pub label: String,
+    /// Programs to run in order; each must pass `flowforge_openfoam::pipeline::validate_step`.
+    /// Empty keeps the original `blockMesh` + solver behaviour.
+    #[serde(default)]
+    pub steps: Vec<String>,
+}
+
+/// Body of `POST /results`.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ResultsRequest {
+    #[serde(default)]
+    pub case_dir: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -177,17 +191,24 @@ pub fn run_case(config: &Config, request: &RunRequest) -> Result<Report, Error> 
         .try_clone()
         .map_err(|e| Error::Log(e.to_string()))?;
 
+    let steps = if request.steps.is_empty() {
+        vec!["blockMesh".to_owned(), solver]
+    } else {
+        request.steps.clone()
+    };
+    let steps = flowforge_openfoam::pipeline::script(&steps).map_err(Error::InvalidStep)?;
     let script = format!(
-        "source {} >/dev/null 2>&1; cd {} && blockMesh && {}",
+        "source {} >/dev/null 2>&1; cd {} && {}",
         shell_quote(&config.foam_bashrc.to_string_lossy()),
         shell_quote(&case.to_string_lossy()),
-        solver
+        steps
     );
 
     let started = Instant::now();
     let mut child = Command::new("bash")
         .arg("-lc")
         .arg(&script)
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::from(log_file))
         .stderr(Stdio::from(stderr_file))
@@ -201,6 +222,7 @@ pub fn run_case(config: &Config, request: &RunRequest) -> Result<Report, Error> 
             break;
         }
         if started.elapsed() > config.timeout {
+            terminate_group(child.id());
             let _ = child.kill();
             let _ = child.wait();
             break;
@@ -218,6 +240,86 @@ pub fn run_case(config: &Config, request: &RunRequest) -> Result<Report, Error> 
         iteration,
         seconds: started.elapsed().as_secs_f64(),
     })
+}
+
+/// SIGTERM a run's process group (bash, solver, mpirun ranks) on timeout.
+#[allow(unsafe_code)]
+fn terminate_group(pid: u32) {
+    let Ok(pgid) = libc::pid_t::try_from(pid) else {
+        return;
+    };
+    if pgid > 1 {
+        // SAFETY: killpg only sends a signal to the group this server created.
+        unsafe {
+            libc::killpg(pgid, libc::SIGTERM);
+        }
+    }
+}
+
+/// Summarise the time directories and latest fields of a case under the root.
+pub fn scan_results(
+    config: &Config,
+    request: &ResultsRequest,
+) -> Result<flowforge_openfoam::ResultsScan, Error> {
+    use flowforge_openfoam::results::{field_stats, sort_times};
+    const MAX_FIELD_BYTES: u64 = 256 * 1024 * 1024;
+    let case = resolve_case(&config.root, &request.case_dir)?;
+    let names = std::fs::read_dir(&case)
+        .map_err(|e| Error::Log(e.to_string()))?
+        .flatten()
+        // No symlinked time directories: they could lead outside the root.
+        .filter(|e| {
+            e.path()
+                .symlink_metadata()
+                .map(|m| m.is_dir())
+                .unwrap_or(false)
+        })
+        .filter_map(|e| e.file_name().into_string().ok());
+    let times = sort_times(names);
+    let mut scan = flowforge_openfoam::ResultsScan {
+        latest: times.last().cloned(),
+        times,
+        vtk: case.join("VTK").is_dir(),
+        ..Default::default()
+    };
+    let Some(latest) = scan.latest.clone() else {
+        return Ok(scan);
+    };
+    let mut files: Vec<PathBuf> = std::fs::read_dir(case.join(&latest))
+        .map_err(|e| Error::Log(e.to_string()))?
+        .flatten()
+        .map(|e| e.path())
+        // No symlinks: a link could point outside the case root.
+        .filter(|p| p.symlink_metadata().map(|m| m.is_file()).unwrap_or(false))
+        .collect();
+    files.sort();
+    for path in files {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_owned();
+        if name.ends_with(".gz") || name.starts_with('.') {
+            scan.skipped.push(format!("{name}: compressed or hidden"));
+            continue;
+        }
+        let size = path.metadata().map(|m| m.len()).unwrap_or(0);
+        if size > MAX_FIELD_BYTES {
+            scan.skipped.push(format!(
+                "{name}: {} MB, too large to summarise",
+                size / 1_000_000
+            ));
+            continue;
+        }
+        match std::fs::read_to_string(&path) {
+            Ok(text) => match field_stats(&name, &text) {
+                Ok(stats) => scan.fields.push(stats),
+                Err(reason) => scan.skipped.push(format!("{name}: {reason}")),
+            },
+            Err(_) => scan.skipped.push(format!("{name}: not text")),
+        }
+    }
+    Ok(scan)
 }
 
 fn resolve_case(root: &Path, requested: &str) -> Result<PathBuf, Error> {
@@ -243,15 +345,20 @@ fn resolve_case(root: &Path, requested: &str) -> Result<PathBuf, Error> {
 }
 
 /// Split a solver log into display lines, residuals and the last iteration.
+/// Integer `Time = n` lines set the iteration; transient times advance a counter;
+/// a FlowForge step marker starts the count again.
 pub fn parse_log(text: &str) -> (Vec<String>, Vec<Residual>, u64) {
     let mut log = Vec::new();
     let mut residuals = Vec::new();
     let mut iteration = 0u64;
     for line in text.lines() {
         let line = line.trim_end();
-        if let Some(rest) = line.split("Time = ").nth(1) {
-            if let Ok(value) = rest.split_whitespace().next().unwrap_or("").parse() {
-                iteration = value;
+        if line.starts_with(flowforge_openfoam::pipeline::STEP_MARKER) {
+            iteration = 0;
+        } else if let Some(rest) = line.strip_prefix("Time = ") {
+            match rest.split_whitespace().next().unwrap_or("").parse::<u64>() {
+                Ok(value) => iteration = value,
+                Err(_) => iteration += 1,
             }
         }
         if let Some(mut residual) = parse_residual(line) {
@@ -282,6 +389,8 @@ pub fn caps(config: &Config) -> serde_json::Value {
         "openfoam": version.unwrap_or_else(|| "unknown".into()),
         "cores": cores,
         "solvers": ["simpleFoam", "pimpleFoam", "icoFoam", "potentialFoam"],
+        "utilities": flowforge_openfoam::pipeline::UTILITIES,
+        "flags": flowforge_openfoam::pipeline::FLAGS,
     })
 }
 
@@ -324,6 +433,52 @@ mod tests {
         assert_eq!(residuals[0].field, "Ux");
         assert_eq!(residuals[0].iteration, 12);
         assert!((residuals[0].value - 0.0123).abs() < 1e-12);
+    }
+
+    #[test]
+    fn transient_times_count_iterations_and_steps_reset_them() {
+        let text = "Time = 40\n==> FlowForge step 2/2: pimpleFoam\nTime = 0.005\nsmoothSolver:  Solving for Ux, Initial residual = 0.5, Final residual = 1e-06, No Iterations 3\nTime = 0.01\n";
+        let (_, residuals, iteration) = parse_log(text);
+        assert_eq!(iteration, 2);
+        assert_eq!(residuals[0].iteration, 1);
+    }
+
+    #[test]
+    fn refuses_steps_outside_the_allow_list() {
+        let root = std::env::temp_dir().canonicalize().unwrap();
+        let case = root.join(format!("ff-server-step-{}", std::process::id()));
+        std::fs::create_dir_all(&case).unwrap();
+        let config = Config {
+            root: root.clone(),
+            foam_bashrc: PathBuf::from("/nonexistent"),
+            token: None,
+            timeout: Duration::from_secs(5),
+        };
+        let request = RunRequest {
+            case_dir: case.display().to_string(),
+            steps: vec!["blockMesh; touch pwned".into()],
+            ..RunRequest::default()
+        };
+        assert!(matches!(
+            run_case(&config, &request),
+            Err(Error::InvalidStep(_))
+        ));
+        let _ = std::fs::remove_dir_all(&case);
+    }
+
+    #[test]
+    fn results_scan_stays_inside_the_root() {
+        let root = std::env::temp_dir().canonicalize().unwrap();
+        let config = Config {
+            root,
+            foam_bashrc: PathBuf::from("/nonexistent"),
+            token: None,
+            timeout: Duration::from_secs(5),
+        };
+        let request = ResultsRequest {
+            case_dir: "/etc".into(),
+        };
+        assert!(scan_results(&config, &request).is_err());
     }
 
     #[test]

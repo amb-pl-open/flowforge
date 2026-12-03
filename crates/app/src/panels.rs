@@ -4,7 +4,8 @@ use egui::{Align2, Color32, CornerRadius, FontId, Pos2, RichText, Sense, Stroke,
 
 use crate::shell::{kv, section_header};
 use crate::{FlowForgeApp, Residuals, Workspace};
-use flowforge_backend::BackendMode;
+use flowforge_backend::{files, BackendMode};
+use flowforge_openfoam::pipeline::Task;
 use flowforge_openfoam::writer::value_string;
 use flowforge_openfoam::Value;
 use flowforge_theme as theme;
@@ -46,7 +47,7 @@ pub fn task_panel(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
 fn workspace_blurb(workspace: Workspace) -> &'static str {
     match workspace {
         Workspace::Geometry => "Domain, imports and units.",
-        Workspace::Mesh => "blockMesh summary and quality.",
+        Workspace::Mesh => "Generate the mesh and check its quality.",
         Workspace::Physics => "Solver, turbulence and fluid properties.",
         Workspace::Boundaries => "Patch types and values.",
         Workspace::Solve => "Backend, run control and convergence.",
@@ -107,16 +108,52 @@ fn geometry(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
 
     section_header(ui, "Import geometry");
     ui.label(crate::muted(
-        "Bring a fluid domain in as STL, STEP or OBJ, then mesh it.",
+        "STL surfaces go to constant/triSurface for snappyHexMesh. Export STEP or other CAD \
+         to STL first (one file per surface region).",
     ));
     ui.add_space(4.0);
+    ui.add(
+        TextEdit::singleline(&mut app.stl_path)
+            .desired_width(f32::INFINITY)
+            .hint_text("/path/to/part.stl"),
+    );
     ui.horizontal(|ui| {
-        for label in ["STL", "STEP", "OBJ"] {
-            if ui.button(label).clicked() {
-                app.status = format!("Geometry import ({label}) lands in M4.");
+        let can_import = !app.case_path.starts_with('(') && !app.stl_path.trim().is_empty();
+        if ui
+            .add_enabled(can_import, egui::Button::new("Import STL"))
+            .on_disabled_hover_text("Open or save the case to a folder, then give an STL path.")
+            .clicked()
+        {
+            match files::import_stl(&app.case_path, &app.stl_path) {
+                Ok(message) => {
+                    app.log.push(message.clone());
+                    app.status = message;
+                    let path = std::path::PathBuf::from(&app.case_path);
+                    app.surfaces = crate::load_surfaces(&path);
+                    app.show_surfaces = !app.surfaces.is_empty();
+                    if app.case.snappy.is_none() {
+                        app.log.push(
+                            "This case has no system/snappyHexMeshDict yet; add one to mesh around the STL."
+                                .into(),
+                        );
+                    }
+                }
+                Err(err) => {
+                    app.log.push(err.clone());
+                    app.status = err;
+                }
             }
         }
     });
+    if !app.surfaces.is_empty() {
+        for surface in &app.surfaces {
+            kv(
+                ui,
+                &surface.name,
+                &format!("{} triangles", surface.triangles.len()),
+            );
+        }
+    }
 
     section_header(ui, "Units");
     ui.label(
@@ -167,21 +204,101 @@ fn mesh(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
         ui.label(crate::muted("No constant/blockMeshDict in this case."));
     }
 
+    let t = theme::Tokens::get();
     section_header(ui, "Generate");
+    let layout = app.mesh_layout();
+    kv(ui, "method", layout.method());
+    kv(ui, "backend", app.backend.config.mode.label());
+    let steps = app.task_steps(Task::Mesh);
+    ui.label(crate::muted(&steps.join(" → ")));
+    ui.add_space(4.0);
     ui.horizontal(|ui| {
-        if ui.button("Run blockMesh").clicked() {
-            app.log
-                .push("$ blockMesh  (demo: mesh generation is stubbed)".into());
-            app.status = "blockMesh queued (demo).".into();
+        let generate = egui::Button::new(
+            RichText::new("Generate mesh")
+                .size(12.5)
+                .color(Color32::WHITE),
+        )
+        .fill(t.secondary)
+        .min_size(Vec2::new(120.0, 26.0));
+        if ui
+            .add_enabled(
+                !app.is_running() && !layout.mesh_steps().is_empty(),
+                generate,
+            )
+            .clicked()
+        {
+            app.start_task(Task::Mesh);
         }
-        if ui.button("Check mesh").clicked() {
-            app.status = "Mesh check: 0 errors, 0 warnings (demo).".into();
+        if ui
+            .add_enabled(!app.is_running(), egui::Button::new("Check mesh"))
+            .clicked()
+        {
+            app.start_task(Task::CheckMesh);
         }
     });
-    ui.add_space(4.0);
-    ui.label(crate::muted(
-        "blockMesh reads system/blockMeshDict and writes constant/polyMesh.",
-    ));
+    if app.backend.config.mode == BackendMode::Demo {
+        ui.label(crate::muted(
+            "Demo backend: steps are simulated. Pick Local or Remote in Solve to mesh for real.",
+        ));
+    }
+
+    section_header(ui, "Quality");
+    match &app.mesh_report {
+        None => {
+            ui.label(crate::muted(
+                "Run Generate mesh or Check mesh to see checkMesh's report.",
+            ));
+        }
+        Some(report) => {
+            let (verdict, colour) = match report.ok {
+                Some(true) => ("Mesh OK", t.good),
+                Some(false) => ("Failed mesh checks", t.error),
+                None => ("No verdict in the log", t.warning),
+            };
+            ui.label(RichText::new(verdict).size(12.5).strong().color(colour));
+            let count = |v: Option<u64>| v.map(|v| v.to_string()).unwrap_or_else(|| "—".into());
+            kv(ui, "cells", &count(report.cells));
+            kv(ui, "faces", &count(report.faces));
+            kv(ui, "points", &count(report.points));
+            let metric = |ui: &mut egui::Ui, name: &str, value: Option<f64>, limit: f64| {
+                if let Some(value) = value {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(name).size(11.0).color(t.text_dim));
+                        let colour = if value > limit { t.warning } else { t.text };
+                        ui.label(
+                            RichText::new(format!("{value:.3}"))
+                                .size(11.0)
+                                .monospace()
+                                .color(colour),
+                        );
+                        ui.label(
+                            RichText::new(format!("(guide < {limit})"))
+                                .size(10.0)
+                                .color(t.text_faint),
+                        );
+                    });
+                }
+            };
+            metric(
+                ui,
+                "max non-orthogonality",
+                report.max_non_orthogonality,
+                70.0,
+            );
+            metric(ui, "max skewness", report.max_skewness, 4.0);
+            metric(ui, "max aspect ratio", report.max_aspect_ratio, 1000.0);
+            if let Some(avg) = report.average_non_orthogonality {
+                kv(ui, "avg non-orthogonality", &format!("{avg:.2}"));
+            }
+            for failure in &report.failures {
+                ui.label(
+                    RichText::new(format!("✖ {failure}"))
+                        .size(11.0)
+                        .color(t.error),
+                );
+            }
+        }
+    }
 }
 
 fn physics(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
@@ -291,7 +408,27 @@ fn physics(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
         });
     }
 
-    section_header(ui, "Fluid properties");
+    section_header(ui, "Materials");
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("library").size(11.0).color(t.text_dim));
+        egui::ComboBox::from_id_salt("ff_material")
+            .selected_text("choose a fluid…")
+            .show_ui(ui, |ui| {
+                // Kinematic viscosity (m²/s) and density (kg/m³) at 1 atm.
+                for (name, nu, rho) in [
+                    ("Air, 20 °C", "1.516e-05", "1.204"),
+                    ("Air, 35 °C", "1.655e-05", "1.146"),
+                    ("Water, 20 °C", "1.004e-06", "998.2"),
+                    ("Water, 40 °C", "6.58e-07", "992.2"),
+                ] {
+                    if ui.selectable_label(false, name).clicked() {
+                        app.nu = nu.into();
+                        app.rho = rho.into();
+                        app.status = format!("{name}: press Apply to write transportProperties.");
+                    }
+                }
+            });
+    });
     ui.horizontal(|ui| {
         ui.label(RichText::new("nu").size(11.0).color(t.text_dim));
         ui.add(TextEdit::singleline(&mut app.nu).desired_width(80.0));
@@ -482,6 +619,23 @@ fn solve(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
 
     section_header(ui, "Run");
     kv(ui, "solver", &app.application);
+    if !app.mesh_layout().mesh_steps().is_empty() {
+        ui.checkbox(&mut app.mesh_before_solve, "Generate mesh before solving");
+    }
+    ui.label(crate::muted(&app.task_steps(Task::Solve).join(" → ")));
+    match app.backend.config.mode {
+        BackendMode::Local => {
+            ui.label(crate::muted(
+                "Edits are saved to the case folder before the run starts.",
+            ));
+        }
+        BackendMode::Remote => {
+            ui.label(crate::muted(
+                "Remote runs the case folder already on the server; edits here are not uploaded.",
+            ));
+        }
+        BackendMode::Demo => {}
+    }
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         let run = egui::Button::new(RichText::new("▶  Run").size(12.5).color(Color32::WHITE))
@@ -505,49 +659,122 @@ fn solve(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
 
 fn results(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
     let t = theme::Tokens::get();
-    section_header(ui, "Results");
-    ui.label(
-        RichText::new(
-            "Residual convergence and run status. Contours, slices and streamlines are the next \
-             milestone; use foamToVTK for ParaView today.",
-        )
-        .size(11.0)
-        .color(t.text_dim),
-    );
-    ui.add_space(4.0);
-
     section_header(ui, "Last run");
     if let Some(success) = app.last_success {
         kv(
             ui,
             "status",
             if success {
-                "converged"
+                "finished"
             } else {
                 "finished with errors"
             },
         );
     }
     kv(ui, "iteration", &app.residuals.last_iteration.to_string());
-    kv(ui, "fields", &app.residuals.series.len().to_string());
-    if let Some((name, points)) = app.residuals.series.first() {
+    for (name, points) in app.residuals.series.iter().take(6) {
         if let Some((_, value)) = points.last() {
             kv(ui, &format!("{name} residual"), &format!("{value:.2e}"));
         }
     }
 
-    section_header(ui, "Residuals");
-    residual_chart(ui, &app.residuals);
-
-    ui.add_space(10.0);
+    section_header(ui, "Solution data");
     ui.horizontal(|ui| {
-        if ui.button("Run again").clicked() {
-            app.start_run();
+        if ui
+            .add_enabled(app.results_job.is_none(), egui::Button::new("Refresh"))
+            .clicked()
+        {
+            app.refresh_results();
         }
-        if ui.button("Export VTK").clicked() {
-            app.status = "VTK export is on the roadmap; ParaView reads the case directly.".into();
+        if app.results_job.is_some() {
+            ui.spinner();
         }
     });
+    if let Some(err) = &app.results_error {
+        ui.label(RichText::new(err).size(11.0).color(t.warning));
+    }
+    if let Some(scan) = &app.results {
+        kv(ui, "time steps", &scan.times.len().to_string());
+        if let Some(latest) = &scan.latest {
+            kv(ui, "latest", latest);
+        }
+        if !scan.fields.is_empty() {
+            ui.add_space(4.0);
+            egui::Grid::new("results_field_grid")
+                .num_columns(5)
+                .striped(true)
+                .spacing([8.0, 3.0])
+                .show(ui, |ui| {
+                    for header in ["field", "kind", "min", "max", "mean"] {
+                        ui.label(RichText::new(header).size(10.0).color(t.text_faint));
+                    }
+                    ui.end_row();
+                    for field in &scan.fields {
+                        ui.label(RichText::new(&field.name).size(11.0).color(t.text));
+                        let kind = if field.kind == "vector" {
+                            "|vector|".to_owned()
+                        } else {
+                            field.kind.clone()
+                        };
+                        ui.label(RichText::new(kind).size(10.5).color(t.text_dim));
+                        for value in [field.min, field.max, field.mean] {
+                            ui.label(
+                                RichText::new(format!("{value:.4e}"))
+                                    .size(10.5)
+                                    .monospace()
+                                    .color(t.text_dim),
+                            );
+                        }
+                        ui.end_row();
+                    }
+                });
+        } else if scan.latest.as_deref() == Some("0") || scan.latest.is_none() {
+            ui.label(crate::muted(
+                "No solved time steps yet: run the solver first.",
+            ));
+        }
+        if !scan.skipped.is_empty() {
+            egui::CollapsingHeader::new(format!("{} files not summarised", scan.skipped.len()))
+                .id_salt("results_skipped")
+                .show(ui, |ui| {
+                    for line in &scan.skipped {
+                        ui.label(RichText::new(line).size(10.0).color(t.text_faint));
+                    }
+                });
+        }
+        kv(ui, "VTK/", if scan.vtk { "written" } else { "not yet" });
+    }
+
+    section_header(ui, "Post-processing");
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(!app.is_running(), egui::Button::new("Export VTK"))
+            .on_hover_text("foamToVTK -latestTime on the selected backend")
+            .clicked()
+        {
+            app.start_task(Task::ExportVtk);
+        }
+        let local_case = !app.case_path.starts_with('(');
+        if ui
+            .add_enabled(local_case, egui::Button::new("Open in ParaView"))
+            .on_disabled_hover_text("Open a case folder on this machine first.")
+            .clicked()
+        {
+            match files::open_in_paraview(&app.case_path) {
+                Ok(message) | Err(message) => {
+                    app.log.push(message.clone());
+                    app.status = message;
+                }
+            }
+        }
+    });
+    ui.label(crate::muted(
+        "Contours, slices and streamlines: open the case in ParaView. For a remote case, \
+         Export VTK writes VTK/ on the server; copy it here to view.",
+    ));
+
+    section_header(ui, "Residuals");
+    residual_chart(ui, &app.residuals);
 }
 
 fn backend_hint(mode: BackendMode) -> &'static str {
@@ -587,13 +814,19 @@ pub(crate) fn residual_chart(ui: &mut egui::Ui, residuals: &Residuals) {
     let mut high = f64::NEG_INFINITY;
     for (_, points) in &residuals.series {
         for (_, value) in points {
-            let log = value.max(1e-12).log10();
+            // An exact or near-zero residual (a field that did not need solving) would
+            // stretch the axis down to the clamp; it is drawn at the bottom instead.
+            if *value < 1e-10 {
+                continue;
+            }
+            let log = value.log10();
             low = low.min(log);
             high = high.max(log);
         }
     }
     if !low.is_finite() {
-        return;
+        low = -6.0;
+        high = 0.0;
     }
     let low = low.floor() - 1.0;
     let high = high.ceil();
@@ -601,7 +834,7 @@ pub(crate) fn residual_chart(ui: &mut egui::Ui, residuals: &Residuals) {
 
     let map = |iteration: u64, value: f64| -> Pos2 {
         let fx = iteration as f32 / x_max;
-        let fy = ((value.max(1e-12).log10() - low) / span) as f32;
+        let fy = ((value.max(1e-12).log10().max(low) - low) / span) as f32;
         Pos2::new(
             plot.left() + fx * plot.width(),
             plot.bottom() - fy * plot.height(),

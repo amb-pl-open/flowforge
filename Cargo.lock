@@ -1229,6 +1229,8 @@ name = "flowforge-backend"
 version = "0.1.0"
 dependencies = [
  "ehttp",
+ "flowforge-openfoam",
+ "libc",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1262,6 +1264,8 @@ dependencies = [
 name = "flowforge-server"
 version = "0.1.0"
 dependencies = [
+ "flowforge-openfoam",
+ "libc",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

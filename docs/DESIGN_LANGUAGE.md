@@ -1,7 +1,7 @@
 # FlowForge Design Language
 
 FlowForge inherits the SolidCraft `Tokens` system unchanged in shape; every colour comes from a
-token, never a literal in UI code. One sanctioned secondary colour is allowed.
+token, never a literal in UI code. One warm secondary colour is sanctioned.
 
 ## Core tokens (sRGB hex, dark default in parentheses)
 
