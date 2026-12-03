@@ -1,0 +1,25 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+  FlowForge test fixture: a generic axial fan in a round duct.
+  All names and values are invented for testing; this is not a real product.
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    location    "constant";
+    object      MRFProperties;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+MRF1
+{
+    cellZone    rotatingZone;
+    active      yes;
+    nonRotatingPatches (duct);
+    origin      (0 0 0);
+    axis        (0 0 1);
+    omega       157.08;   // rad/s = 1500 rpm
+}
+
+// ************************************************************************* //
