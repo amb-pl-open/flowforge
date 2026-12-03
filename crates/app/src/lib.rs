@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use flowforge_backend::{Backend, BackendMode, Run, RunEvent, RunRequest};
 use flowforge_openfoam::{
-    parse, BlockMeshDict, Case, ControlDict, FieldFile, FvSchemes, FvSolution,
+    parse, BlockMeshDict, Case, ControlDict, FieldFile, FvSchemes, FvSolution, Surface,
 };
 use flowforge_theme as theme;
 
@@ -130,6 +130,8 @@ pub struct FlowForgeApp {
     pub run: Option<Run>,
     pub last_success: Option<bool>,
     pub residuals: Residuals,
+    pub surfaces: Vec<Surface>,
+    pub show_surfaces: bool,
     pub log: Vec<String>,
     pub status: String,
     pub selected_patch: Option<String>,
@@ -188,6 +190,8 @@ impl FlowForgeApp {
             run: None,
             last_success: None,
             residuals: Residuals::default(),
+            surfaces: Vec::new(),
+            show_surfaces: true,
             log: vec!["Loaded demo case: channel with inlet, outlet and walls.".into()],
             status: "Ready. Demo backend — no OpenFOAM required.".into(),
             selected_patch,
@@ -256,6 +260,8 @@ impl FlowForgeApp {
                 self.status = format!("Opened {}", self.case_name);
                 self.residuals.clear();
                 self.last_success = None;
+                self.surfaces = load_surfaces(&path);
+                self.show_surfaces = !self.surfaces.is_empty();
             }
             Err(err) => {
                 self.status = format!("Could not open case: {err}");
@@ -291,6 +297,7 @@ impl FlowForgeApp {
         self.case_path = "(demo case)".into();
         self.sync_from_case();
         self.residuals.clear();
+        self.surfaces.clear();
         self.last_success = None;
         self.log.push("Loaded the built-in channel demo.".into());
         self.status = "Demo case loaded.".into();
@@ -589,4 +596,43 @@ pub(crate) fn panel_frame(fill: egui::Color32) -> egui::Frame {
 pub(crate) fn muted(text: &str) -> egui::RichText {
     let t = theme::Tokens::get();
     egui::RichText::new(text).color(t.text_dim)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn load_surfaces(root: &std::path::Path) -> Vec<Surface> {
+    let dir = root.join("constant/triSurface");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<_> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .and_then(|ext| ext.to_str())
+                .map(|ext| ext.eq_ignore_ascii_case("stl"))
+                .unwrap_or(false)
+        })
+        .collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            let name = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("surface");
+            let lower = name.to_ascii_lowercase();
+            if lower != "blades" {
+                return None;
+            }
+            let bytes = std::fs::read(&path).ok()?;
+            flowforge_openfoam::stl::parse_surface(name, &bytes)
+        })
+        .collect()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn load_surfaces(_root: &std::path::Path) -> Vec<Surface> {
+    Vec::new()
 }
