@@ -1,0 +1,10 @@
+#!/bin/sh
+# Sphere in a wind tunnel: a FlowForge example. Source OpenFOAM first, for example:
+#   source /usr/lib/openfoam/openfoam2406/etc/bashrc
+cd "$(dirname "$0")" || exit 1
+blockMesh > log.blockMesh 2>&1 || { echo "blockMesh failed"; tail -30 log.blockMesh; exit 1; }
+surfaceFeatureExtract > log.surfaceFeatureExtract 2>&1 || { echo "surfaceFeatureExtract failed"; tail -30 log.surfaceFeatureExtract; exit 1; }
+snappyHexMesh -overwrite > log.snappyHexMesh 2>&1 || { echo "snappyHexMesh failed"; tail -30 log.snappyHexMesh; exit 1; }
+checkMesh > log.checkMesh 2>&1 || { echo "checkMesh failed"; tail -30 log.checkMesh; exit 1; }
+simpleFoam > log.simpleFoam 2>&1 || { echo "simpleFoam failed"; tail -30 log.simpleFoam; exit 1; }
+echo "Sphere in a wind tunnel complete."
