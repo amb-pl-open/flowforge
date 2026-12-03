@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1220"/>
+      <stop offset="0.55" stop-color="#111d2e"/>
+      <stop offset="1" stop-color="#1a2b40"/>
+    </linearGradient>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8fe3ff"/>
+      <stop offset="0.45" stop-color="#3a9bff"/>
+      <stop offset="1" stop-color="#2563d8"/>
+    </linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffd08a"/>
+      <stop offset="0.55" stop-color="#f09a4a"/>
+      <stop offset="1" stop-color="#d96a24"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#8fb8e8" stroke-opacity="0.08" stroke-width="1"/>
+    </pattern>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3"/>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="112" fill="url(#grid)"/>
+
+  <!-- flow field behind the mark -->
+  <g fill="none" stroke-linecap="round">
+    <path d="M88 404C182 330 214 438 306 354S418 214 438 150" stroke="#2a6fb8" stroke-opacity="0.28" stroke-width="10"/>
+    <path d="M96 438C196 368 236 462 330 374S424 240 444 180" stroke="#e89050" stroke-opacity="0.22" stroke-width="6"/>
+    <path d="M72 372C166 310 196 396 282 322S386 196 414 132" stroke="#5cc8ff" stroke-opacity="0.20" stroke-width="5"/>
+  </g>
+
+  <!-- the F: a solid mark, with the bars turning into streamlines -->
+  <g filter="url(#glow)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M158 390V132" stroke="url(#blue)" stroke-width="54"/>
+    <path d="M158 132H356" stroke="url(#blue)" stroke-width="54"/>
+    <path d="M158 258H318" stroke="url(#blue)" stroke-width="50"/>
+  </g>
+
+  <!-- streamlines leaving the bars -->
+  <g fill="none" stroke-linecap="round">
+    <path d="M356 132C398 132 426 112 438 82" stroke="url(#orange)" stroke-width="16"/>
+    <path d="M318 258C366 258 402 282 422 316" stroke="url(#orange)" stroke-width="14"/>
+    <path d="M158 390C206 390 240 372 268 344" stroke="#5cc8ff" stroke-opacity="0.85" stroke-width="8"/>
+  </g>
+
+  <!-- vortex -->
+  <g fill="none" stroke-linecap="round">
+    <path d="M398 206C424 206 446 226 446 252C446 278 424 298 398 298" stroke="#5cc8ff" stroke-opacity="0.75" stroke-width="9"/>
+    <path d="M410 220C426 220 438 234 438 250C438 266 426 280 410 280" stroke="#e89050" stroke-opacity="0.85" stroke-width="6"/>
+    <circle cx="398" cy="252" r="5" fill="#eaf6ff"/>
+  </g>
+
+  <!-- inner highlight -->
+  <rect x="2" y="2" width="508" height="508" rx="110" fill="none" stroke="#ffffff" stroke-opacity="0.06" stroke-width="2"/>
+</svg>
