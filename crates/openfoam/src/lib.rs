@@ -13,6 +13,8 @@ pub mod error;
 pub mod fields;
 pub mod lexer;
 pub mod parser;
+pub mod pipeline;
+pub mod results;
 pub mod stl;
 pub mod writer;
 
@@ -22,6 +24,8 @@ pub use case::{Case, ControlDict, FvSchemes, FvSolution, TurbulenceProperties};
 pub use error::Error;
 pub use fields::{FieldFile, Patch};
 pub use parser::parse;
+pub use pipeline::{CheckMeshReport, MeshLayout, Task};
+pub use results::{FieldStats, ResultsScan};
 pub use stl::Surface;
 pub use writer::write;
 
@@ -342,15 +346,15 @@ SIMPLE { nCorrectors 2; }
         .unwrap();
 
         let mut case = Case::load(&dir).unwrap();
-        assert_eq!(
-            case.turbulence.as_ref().unwrap().model(),
-            Some("kOmegaSST")
-        );
+        assert_eq!(case.turbulence.as_ref().unwrap().model(), Some("kOmegaSST"));
         assert!(case.mrf.is_some());
         assert!(case.snappy.is_some());
         assert!(case.surface_features.is_some());
         assert_eq!(
-            case.decompose_par.as_ref().unwrap().get_f64("numberOfSubdomains"),
+            case.decompose_par
+                .as_ref()
+                .unwrap()
+                .get_f64("numberOfSubdomains"),
             Some(16.0)
         );
 
@@ -359,12 +363,19 @@ SIMPLE { nCorrectors 2; }
         let out = temp_dir("case-with-extra-dicts-out");
         case.save(&out).unwrap();
         let reloaded = Case::load(&out).unwrap();
-        assert_eq!(reloaded.turbulence.as_ref().unwrap().model(), Some("kEpsilon"));
+        assert_eq!(
+            reloaded.turbulence.as_ref().unwrap().model(),
+            Some("kEpsilon")
+        );
         assert!(reloaded.mrf.is_some());
         assert!(reloaded.snappy.is_some());
         assert!(reloaded.surface_features.is_some());
         assert_eq!(
-            reloaded.decompose_par.as_ref().unwrap().get_f64("numberOfSubdomains"),
+            reloaded
+                .decompose_par
+                .as_ref()
+                .unwrap()
+                .get_f64("numberOfSubdomains"),
             Some(16.0)
         );
 

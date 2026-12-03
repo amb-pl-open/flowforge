@@ -219,8 +219,7 @@ impl Case {
             .map(|raw| TurbulenceProperties { raw });
         let mrf = read_dict(&root, "constant/MRFProperties", &mut missing)?;
         let snappy = read_dict(&root, "system/snappyHexMeshDict", &mut missing)?;
-        let surface_features =
-            read_dict(&root, "system/surfaceFeatureExtractDict", &mut missing)?;
+        let surface_features = read_dict(&root, "system/surfaceFeatureExtractDict", &mut missing)?;
         let decompose_par = read_dict(&root, "system/decomposeParDict", &mut missing)?;
 
         let mut fields = Vec::new();

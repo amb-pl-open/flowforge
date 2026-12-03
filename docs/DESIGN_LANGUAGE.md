@@ -1,7 +1,7 @@
 # FlowForge Design Language
 
 FlowForge inherits the SolidCraft `Tokens` system unchanged in shape; every colour comes from a
-token, never a literal in UI code. FanForge contributes one sanctioned secondary colour.
+token, never a literal in UI code. One warm secondary colour is sanctioned.
 
 ## Core tokens (sRGB hex, dark default in parentheses)
 
@@ -26,7 +26,7 @@ Also carry `accent_soft` (#D6E6FA / #2A466E) for selection fills and chips, and 
 (#E2EAF6 / #363D4A). The dark viewport is flat #2E3440; the light one uses the subtle gradient
 above. Text on `app_bar` uses `app_bar_text`, not `text`.
 
-## FanForge orange secondary
+## Orange secondary
 
 `secondary` = #DE8030 on light, #E89050 on dark (lifted for contrast). It is never a primary
 action or status colour; blue stays the interaction colour and red/amber stay status. Orange is

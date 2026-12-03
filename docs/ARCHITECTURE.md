@@ -1,7 +1,7 @@
 # FlowForge Architecture
 
 FlowForge is an OpenFOAM CFD workbench with one egui UI that runs natively (eframe) and in the
-browser (wasm via Trunk), styled after SolidCraft and FanForge. OpenFOAM itself never runs in
+browser (wasm via Trunk), styled after SolidCraft. OpenFOAM itself never runs in
 wasm; the UI always talks to a `SimulationBackend`.
 
 ## Crates and dependency direction
@@ -97,12 +97,12 @@ Boundaries; patch X has no U entry").
 ## UI information architecture
 
 Adopted from the SolidCraft sample (labelled ribbon, left browser tree, viewport chrome, bottom
-bar) and FanForge's tab-per-task model:
+bar) and a tab-per-task model:
 
 - **App bar:** product mark, open/save/undo, centered case tabs (one per open case), backend
   status pill (Local / Remote host / Offline), theme toggle.
 - **Case tabs:** `Geometry`, `Mesh`, `Physics`, `Boundaries`, `Solve`, `Results`; a case is one
-  tab, the six sections are the workflow inside it, plus `Compare` (optional, FanForge-style).
+  tab, the six sections are the workflow inside it, plus `Compare` (optional).
 - **Ribbon:** named groups with a group label under each cluster, exactly as the sample plate:
   `Geometry` (Import, Repair, Enclose), `Mesh` (BlockMesh, Refine, Check), `Physics` (Material,
   Turbulence, Gravity), `Boundaries` (Roles, Inlet, Outlet, Wall), `Solve` (Backend, Schemes,

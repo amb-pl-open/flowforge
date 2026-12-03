@@ -1,6 +1,6 @@
 //! FlowForge look and feel.
 //!
-//! A dark, blue-grey engineering theme in the family of SolidCraft and FanForge,
+//! A dark, blue-grey engineering theme in the family of SolidCraft,
 //! with a light "workbench" variant for people coming from Ansys. Every colour the
 //! UI draws comes from [`Tokens`]; nothing downstream uses raw hex.
 
@@ -27,7 +27,7 @@ pub struct Tokens {
     pub accent_hover: Color32,
     pub accent_soft: Color32,
     pub accent_ink: Color32,
-    /// FanForge's warm orange: flow, heat, and the "run" affordance.
+    /// Warm orange secondary: flow, heat, and the "run" affordance.
     pub secondary: Color32,
     pub secondary_soft: Color32,
     pub good: Color32,

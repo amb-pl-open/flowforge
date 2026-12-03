@@ -61,7 +61,12 @@ pub fn app_bar(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
                     theme::chip(ui, mode.label(), t.accent_soft, t.accent);
                     ui.add_space(6.0);
                     if ui
-                        .small_button(RichText::new("Help").size(11.0).color(t.app_bar_text))
+                        .add(
+                            egui::Button::new(
+                                RichText::new("Help").size(11.0).color(t.app_bar_text),
+                            )
+                            .frame(false),
+                        )
                         .clicked()
                     {
                         app.status =
@@ -114,7 +119,7 @@ pub fn ribbon(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
                         ui.horizontal(|ui| {
                             for (label, icon) in tools {
                                 if tool_button(ui, *icon, label).clicked() {
-                                    app.status = format!("{group} · {label}");
+                                    ribbon_action(app, group, label);
                                 }
                             }
                         });
@@ -123,6 +128,32 @@ pub fn ribbon(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
                 }
             });
         });
+}
+
+/// Ribbon buttons that map to a real action; the rest point at the task panel.
+fn ribbon_action(app: &mut FlowForgeApp, group: &str, label: &str) {
+    use flowforge_openfoam::pipeline::Task;
+    match label {
+        "blockMesh" => app.start_task(Task::Mesh),
+        "Snappy" => {
+            if app.case.snappy.is_some() {
+                app.start_task(Task::Mesh);
+            } else {
+                app.status = "This case has no system/snappyHexMeshDict.".into();
+            }
+        }
+        "Quality" => app.start_task(Task::CheckMesh),
+        "Run" => app.start_run(),
+        "Stop" => app.cancel_run(),
+        "ParaView" | "Contour" | "Slice" | "Streamlines" => {
+            match flowforge_backend::files::open_in_paraview(&app.case_path) {
+                Ok(message) => app.status = format!("{label}: {message}"),
+                Err(message) => app.status = message,
+            }
+            app.log.push(app.status.clone());
+        }
+        _ => app.status = format!("{group} · {label}: use the task panel on the right."),
+    }
 }
 
 pub fn status_bar(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
