@@ -131,6 +131,7 @@ fn geometry(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
                     let path = std::path::PathBuf::from(&app.case_path);
                     app.surfaces = crate::load_surfaces(&path);
                     app.show_surfaces = !app.surfaces.is_empty();
+                    app.hidden_surfaces = crate::zone_surfaces(&app.case).into_iter().collect();
                     if app.case.snappy.is_none() {
                         app.log.push(
                             "This case has no system/snappyHexMeshDict yet; add one to mesh around the STL."
@@ -146,12 +147,35 @@ fn geometry(app: &mut FlowForgeApp, ui: &mut egui::Ui) {
         }
     });
     if !app.surfaces.is_empty() {
+        section_header(ui, "Surfaces");
+        let zones = crate::zone_surfaces(&app.case);
         for surface in &app.surfaces {
-            kv(
-                ui,
-                &surface.name,
-                &format!("{} triangles", surface.triangles.len()),
-            );
+            let mut visible = !app.hidden_surfaces.contains(&surface.name);
+            ui.horizontal(|ui| {
+                if ui.checkbox(&mut visible, &surface.name).changed() {
+                    if visible {
+                        app.hidden_surfaces.remove(&surface.name);
+                    } else {
+                        app.hidden_surfaces.insert(surface.name.clone());
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let zone = if zones.contains(&surface.name) {
+                        "zone · "
+                    } else {
+                        ""
+                    };
+                    ui.label(crate::muted(&format!(
+                        "{zone}{} triangles",
+                        surface.triangles.len()
+                    )));
+                });
+            });
+        }
+        if !zones.is_empty() {
+            ui.label(crate::muted(
+                "Zone surfaces (cellZone/faceZone in snappyHexMeshDict) start hidden.",
+            ));
         }
     }
 

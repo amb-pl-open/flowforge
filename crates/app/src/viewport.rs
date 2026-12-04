@@ -240,14 +240,9 @@ fn draw_surfaces(
     max: [f32; 3],
 ) {
     let light = [0.3, 0.5, 0.8];
-    let extent = (max[0] - min[0])
-        .max(max[1] - min[1])
-        .max(max[2] - min[2])
-        .max(0.001);
-    let max_edge = extent * 0.06;
     let mut faces: Vec<(f32, [Pos2; 3], Color32)> = Vec::new();
     for surface in &app.surfaces {
-        if surface.name.to_ascii_lowercase().contains("blade") && !app.show_blades {
+        if app.hidden_surfaces.contains(&surface.name) {
             continue;
         }
         let color = surface_color(&surface.name, t);
@@ -267,20 +262,13 @@ fn draw_surfaces(
             let p0 = triangle[0];
             let p1 = triangle[1];
             let p2 = triangle[2];
-            let edge = |a: [f32; 3], b: [f32; 3]| {
-                ((a[0] - b[0]) * (a[0] - b[0])
-                    + (a[1] - b[1]) * (a[1] - b[1])
-                    + (a[2] - b[2]) * (a[2] - b[2]))
-                    .sqrt()
-            };
-            if edge(p0, p1).max(edge(p1, p2)).max(edge(p2, p0)) > max_edge {
-                continue;
-            }
             let a = project(p0);
             let b = project(p1);
             let c = project(p2);
+            // Both sides are drawn: CAD exports often have open sheets (blades, plates) or
+            // inconsistent winding, and culling either side makes whole parts vanish.
             let screen_area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
-            if screen_area <= 0.0 {
+            if screen_area.abs() < 1e-6 {
                 continue;
             }
             let u = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
@@ -292,9 +280,6 @@ fn draw_surfaces(
                 continue;
             }
             let normal = [normal[0] / length, normal[1] / length, normal[2] / length];
-            if view(normal, app.yaw, app.pitch)[2] <= 0.0 {
-                continue;
-            }
             let dot = (normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2])
                 .abs()
                 .clamp(0.0, 1.0);
@@ -307,7 +292,8 @@ fn draw_surfaces(
             faces.push((depth, [a, b, c], shade_color(color, 0.55 + 0.45 * dot)));
         }
     }
-    faces.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    // `view` depth grows toward the camera, so the farthest faces (smallest depth) go first.
+    faces.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     // One plain triangle mesh, painted far to near. Per-polygon shapes are feathered for
     // anti-aliasing, and on small or thin triangles the feathering throws long spikes.
     let mut mesh = egui::Mesh::default();

@@ -145,7 +145,8 @@ pub struct FlowForgeApp {
     pub residuals: Residuals,
     pub surfaces: Vec<Surface>,
     pub show_surfaces: bool,
-    pub show_blades: bool,
+    /// Surfaces the viewport leaves out, by name (zone surfaces start hidden).
+    pub hidden_surfaces: std::collections::BTreeSet<String>,
     pub logo: Option<egui::TextureHandle>,
     pub log: Vec<String>,
     pub status: String,
@@ -217,7 +218,7 @@ impl FlowForgeApp {
             residuals: Residuals::default(),
             surfaces: Vec::new(),
             show_surfaces: true,
-            show_blades: false,
+            hidden_surfaces: Default::default(),
             logo: load_logo_texture(&cc.egui_ctx),
             log: vec!["Loaded demo case: channel with inlet, outlet and walls.".into()],
             status: "Ready. Demo backend — no OpenFOAM required.".into(),
@@ -302,6 +303,7 @@ impl FlowForgeApp {
                 self.last_success = None;
                 self.surfaces = load_surfaces(&path);
                 self.show_surfaces = !self.surfaces.is_empty();
+                self.hidden_surfaces = zone_surfaces(&self.case).into_iter().collect();
                 self.mesh_before_solve = files::has_mesh(&self.case_path)
                     .map(|has| !has)
                     .unwrap_or(true);
@@ -348,6 +350,7 @@ impl FlowForgeApp {
         self.sync_from_case();
         self.residuals.clear();
         self.surfaces.clear();
+        self.hidden_surfaces.clear();
         self.last_success = None;
         self.mesh_before_solve = true;
         self.log.push("Loaded the built-in channel demo.".into());
@@ -840,21 +843,119 @@ pub(crate) fn load_surfaces(root: &std::path::Path) -> Vec<Surface> {
         })
         .collect();
     paths.sort();
-    paths
+    let mut surfaces: Vec<Surface> = paths
         .into_iter()
         .filter_map(|path| {
             let name = path
                 .file_stem()
                 .and_then(|stem| stem.to_str())
                 .unwrap_or("surface");
-            let lower = name.to_ascii_lowercase();
-            if matches!(lower.as_str(), "rotorzone" | "plate" | "motor") {
-                return None;
-            }
             let bytes = std::fs::read(&path).ok()?;
             flowforge_openfoam::stl::parse_surface(name, &bytes)
         })
-        .collect()
+        .collect();
+    refine_for_depth_sort(&mut surfaces);
+    surfaces
+}
+
+/// The viewport has no depth buffer: it sorts triangles far to near by their centres.
+/// A few very large triangles (a hub cap fanned from its centre, a flat plate) sort
+/// wrongly against the small triangles around them and paint over parts that are in
+/// front. Splitting every triangle longer than 1/30 of the scene's size, by halving the
+/// longest edge, keeps the sort right at a small cost (roughly area / edge² new faces).
+#[cfg(not(target_arch = "wasm32"))]
+fn refine_for_depth_sort(surfaces: &mut [Surface]) {
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    for surface in surfaces.iter() {
+        for axis in 0..3 {
+            min[axis] = min[axis].min(surface.min[axis]);
+            max[axis] = max[axis].max(surface.max[axis]);
+        }
+    }
+    let diagonal =
+        ((max[0] - min[0]).powi(2) + (max[1] - min[1]).powi(2) + (max[2] - min[2]).powi(2)).sqrt();
+    if !diagonal.is_finite() || diagonal <= 0.0 {
+        return;
+    }
+    let limit = diagonal / 30.0;
+    for surface in surfaces.iter_mut() {
+        let mut out = Vec::with_capacity(surface.triangles.len());
+        let mut stack: Vec<[[f32; 3]; 3]> = std::mem::take(&mut surface.triangles);
+        while let Some(t) = stack.pop() {
+            let len = |a: [f32; 3], b: [f32; 3]| {
+                ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+            };
+            let edges = [len(t[0], t[1]), len(t[1], t[2]), len(t[2], t[0])];
+            let (i, longest) =
+                edges
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .fold(
+                        (0, 0.0f32),
+                        |best, (i, e)| if e > best.1 { (i, e) } else { best },
+                    );
+            // The cap on the output keeps a pathological file from exhausting memory.
+            if longest <= limit || out.len() + stack.len() > 400_000 {
+                out.push(t);
+                continue;
+            }
+            let (a, b, c) = (t[i], t[(i + 1) % 3], t[(i + 2) % 3]);
+            let mid = [
+                (a[0] + b[0]) / 2.0,
+                (a[1] + b[1]) / 2.0,
+                (a[2] + b[2]) / 2.0,
+            ];
+            stack.push([a, mid, c]);
+            stack.push([mid, b, c]);
+        }
+        surface.triangles = out;
+    }
+}
+
+/// The triSurface file stems that snappyHexMesh uses only to mark a cell or face zone
+/// (`cellZone`/`faceZone` under `refinementSurfaces`), such as an MRF rotating region.
+/// They are not walls, so the viewport starts with them hidden; drawn, they cover the
+/// geometry inside them.
+pub(crate) fn zone_surfaces(case: &Case) -> Vec<String> {
+    let Some(snappy) = &case.snappy else {
+        return Vec::new();
+    };
+    let Some(refinement) = snappy
+        .get_dict("castellatedMeshControls")
+        .and_then(|controls| controls.get_dict("refinementSurfaces"))
+    else {
+        return Vec::new();
+    };
+    let geometry = snappy.get_dict("geometry");
+    let mut stems = Vec::new();
+    for entry in &refinement.entries {
+        let flowforge_openfoam::Value::Dict(spec) = &entry.value else {
+            continue;
+        };
+        if spec.get("cellZone").is_none() && spec.get("faceZone").is_none() {
+            continue;
+        }
+        // A geometry entry `file.stl { name region; }` maps the region back to its file.
+        let file = geometry.and_then(|geometry| {
+            geometry.entries.iter().find(|g| match &g.value {
+                flowforge_openfoam::Value::Dict(d) => d.get_str("name") == Some(entry.key.as_str()),
+                _ => false,
+            })
+        });
+        let stem = file
+            .map(|g| {
+                g.key
+                    .rsplit_once('.')
+                    .map(|(s, _)| s)
+                    .unwrap_or(&g.key)
+                    .to_owned()
+            })
+            .unwrap_or_else(|| entry.key.clone());
+        stems.push(stem);
+    }
+    stems
 }
 
 #[cfg(target_arch = "wasm32")]
