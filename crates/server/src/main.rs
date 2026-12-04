@@ -9,7 +9,7 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use flowforge_server::{caps, run_case, Config, RunRequest};
+use flowforge_server::{caps, run_case, scan_results, Config, ResultsRequest, RunRequest};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 fn main() -> ExitCode {
@@ -105,6 +105,33 @@ fn handle(mut request: Request, config: &Config) -> std::io::Result<()> {
                         Ok(report) => json(
                             StatusCode(200),
                             serde_json::to_value(report).unwrap_or_default(),
+                        ),
+                        Err(err) => json(
+                            StatusCode(400),
+                            serde_json::json!({"error": err.to_string()}),
+                        ),
+                    },
+                    Err(err) => json(
+                        StatusCode(400),
+                        serde_json::json!({"error": format!("invalid request: {err}")}),
+                    ),
+                }
+            }
+        }
+        (Method::Post, "/results") => {
+            if !authorised(&request, config) {
+                json(
+                    StatusCode(401),
+                    serde_json::json!({"error": "unauthorised"}),
+                )
+            } else {
+                let mut body = Vec::new();
+                request.as_reader().take(64 * 1024).read_to_end(&mut body)?;
+                match serde_json::from_slice::<ResultsRequest>(&body) {
+                    Ok(query) => match scan_results(config, &query) {
+                        Ok(scan) => json(
+                            StatusCode(200),
+                            serde_json::to_value(scan).unwrap_or_default(),
                         ),
                         Err(err) => json(
                             StatusCode(400),

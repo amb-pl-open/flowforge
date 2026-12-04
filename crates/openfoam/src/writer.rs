@@ -33,6 +33,25 @@ pub fn value_string(value: &Value) -> String {
     out
 }
 
+/// Characters the lexer treats as punctuation/delimiters (see `lexer.rs`'s
+/// `"{}();[]\"".contains(c)` check) or whitespace. A key containing any of
+/// these cannot round-trip as a bare word — e.g. a snappyHexMesh regex key
+/// like `(blades|hub|shroud).*` lexes as `Punct('('), Word("blades|hub|
+/// shroud"), Punct(')'), Word(".*")` when written unquoted, which fails to
+/// re-parse as a single key. Quoting it is what makes the lexer hand it
+/// back as one `Quoted` token instead.
+const KEY_NEEDS_QUOTING: &str = "{}();[]\" \t\n\r";
+
+fn write_key(key: &str, out: &mut String) {
+    if key.is_empty() || key.chars().any(|c| KEY_NEEDS_QUOTING.contains(c)) {
+        out.push('"');
+        out.push_str(key);
+        out.push('"');
+    } else {
+        out.push_str(key);
+    }
+}
+
 fn write_dict(dict: &Dict, level: usize, out: &mut String) {
     let indent = pad(level);
     for entry in &dict.entries {
@@ -45,7 +64,7 @@ fn write_dict(dict: &Dict, level: usize, out: &mut String) {
         match &entry.value {
             Value::Dict(nested) => {
                 out.push_str(&indent);
-                out.push_str(&entry.key);
+                write_key(&entry.key, out);
                 out.push('\n');
                 out.push_str(&indent);
                 out.push_str("{\n");
@@ -55,12 +74,12 @@ fn write_dict(dict: &Dict, level: usize, out: &mut String) {
             }
             Value::Sequence(items) if items.is_empty() => {
                 out.push_str(&indent);
-                out.push_str(&entry.key);
+                write_key(&entry.key, out);
                 out.push_str(";\n");
             }
             value => {
                 out.push_str(&indent);
-                out.push_str(&entry.key);
+                write_key(&entry.key, out);
                 out.push(' ');
                 write_value(value, out);
                 out.push_str(";\n");
@@ -113,7 +132,7 @@ fn write_inline_dict(dict: &Dict, out: &mut String) {
             body.push(' ');
             continue;
         }
-        body.push_str(&entry.key);
+        write_key(&entry.key, &mut body);
         body.push(' ');
         match &entry.value {
             Value::Dict(nested) => {
@@ -141,4 +160,31 @@ fn write_inline_dict(dict: &Dict, out: &mut String) {
 
 fn is_directive(entry: &Entry) -> bool {
     entry.key.starts_with('#') && matches!(&entry.value, Value::Raw(s) if s.is_empty())
+}
+
+#[cfg(test)]
+mod key_quoting_tests {
+    use super::write_key;
+
+    fn quoted(key: &str) -> String {
+        let mut out = String::new();
+        write_key(key, &mut out);
+        out
+    }
+
+    #[test]
+    fn bare_word_with_dot_stays_unquoted() {
+        // blades.stl is a real, unquoted geometry key in snappyHexMeshDict.
+        assert_eq!(quoted("blades.stl"), "blades.stl");
+    }
+
+    #[test]
+    fn regex_key_with_parens_and_pipe_gets_quoted() {
+        assert_eq!(quoted("(blades|hub|shroud).*"), "\"(blades|hub|shroud).*\"");
+    }
+
+    #[test]
+    fn key_with_whitespace_gets_quoted() {
+        assert_eq!(quoted("a b"), "\"a b\"");
+    }
 }

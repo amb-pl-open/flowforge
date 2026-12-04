@@ -1,0 +1,6 @@
+#!/bin/sh
+# Remove mesh, logs and results, keeping the set-up.
+cd "$(dirname "$0")" || exit 1
+rm -rf constant/polyMesh constant/extendedFeatureEdgeMesh constant/triSurface/*.eMesh VTK log.* *.foam
+for d in [1-9]*; do [ -d "$d" ] && rm -rf "$d"; done
+exit 0

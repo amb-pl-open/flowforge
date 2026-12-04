@@ -27,7 +27,7 @@ pub struct Tokens {
     pub accent_hover: Color32,
     pub accent_soft: Color32,
     pub accent_ink: Color32,
-    /// Warm orange: flow, heat, and the "run" affordance.
+    /// Warm orange secondary: flow, heat, and the "run" affordance.
     pub secondary: Color32,
     pub secondary_soft: Color32,
     pub good: Color32,

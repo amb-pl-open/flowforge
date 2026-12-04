@@ -308,12 +308,18 @@ fn draw_surfaces(
         }
     }
     faces.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    // One plain triangle mesh, painted far to near. Per-polygon shapes are feathered for
+    // anti-aliasing, and on small or thin triangles the feathering throws long spikes.
+    let mut mesh = egui::Mesh::default();
     for (_, points, color) in faces {
-        painter.add(egui::Shape::convex_polygon(
-            points.to_vec(),
-            color,
-            Stroke::NONE,
-        ));
+        let base = mesh.vertices.len() as u32;
+        for point in points {
+            mesh.colored_vertex(point, color);
+        }
+        mesh.add_triangle(base, base + 1, base + 2);
+    }
+    if !mesh.is_empty() {
+        painter.add(egui::Shape::mesh(mesh));
     }
 }
 

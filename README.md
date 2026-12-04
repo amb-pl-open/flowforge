@@ -48,10 +48,11 @@ live residuals and a clear separation between the UI and the machine that solves
 
 ## Status
 
-Early but working end to end: open a case, edit its dictionaries, generate or check the mesh,
-run it locally or remotely, and read the convergence. Post-processing (contours, slices,
-streamlines) and in-app VTK export are the next milestone; today `foamToVTK` and ParaView are
-the exit hatch.
+Early but working end to end: open a case or import an STL, generate the mesh (blockMesh and
+snappyHexMesh) and read checkMesh's quality report, edit materials, boundaries and solver
+settings, run it locally or remotely, then read the convergence and a per-field summary of the
+latest results, export VTK and open ParaView. Contours, slices and streamlines inside the app
+are the next milestone; ParaView covers them today.
 
 See [ROADMAP.md](ROADMAP.md) for the sequence and [docs/VALIDATION.md](docs/VALIDATION.md)
 for the reference cases and the current agreement numbers.
@@ -63,7 +64,7 @@ for the reference cases and the current agreement numbers.
 | ![Geometry](docs/screenshots/geometry.png) | ![Mesh](docs/screenshots/mesh.png) |
 | **Boundaries** | **Results** |
 | ![Boundaries](docs/screenshots/boundaries.png) | ![Results](docs/screenshots/results.png) |
-| **Geometry, light theme** | **Physics** |
+| **Results, light theme** | **Physics** |
 | ![Light theme](docs/screenshots/light.png) | ![Physics](docs/screenshots/physics.png) |
 
 A short clip of a real remote run: [MP4](docs/media/flowforge-demo.mp4) ·
@@ -117,19 +118,25 @@ folder. Full setup, TLS and systemd notes are in [docs/REMOTE_SERVER.md](docs/RE
 
 1. **Open a case.** Geometry → Case → paste a case folder and press *Open*, or press
    *Demo case* to explore the built-in channel.
-2. **Inspect the mesh.** The Mesh panel shows cells, blocks, vertices and every patch from
-   `constant/blockMeshDict`.
-3. **Edit the physics.** Choose the solver, end time, turbulence model and fluid properties.
+2. **Mesh it.** *Generate mesh* runs blockMesh, then surfaceFeatureExtract and snappyHexMesh
+   when the case has them, then checkMesh; the Quality section shows the verdict and metrics.
+3. **Edit the physics.** Choose the solver, end time, turbulence model and a material.
 4. **Set boundaries.** Pick a patch, choose a field, pick the condition and set the value.
    The edit is written back to the `0/` field.
-5. **Run.** Demo runs a synthetic solver; Local runs `blockMesh && <solver>` on this machine;
-   Remote sends the run to `flowforge-server`.
-6. **Read the residuals.** The Solve and Results panels plot every field and show the run
-   status and log.
+5. **Run.** Demo runs a synthetic solver; Local runs the solver on this machine (meshing
+   first if needed); Remote sends the run to `flowforge-server`.
+6. **Read the results.** Residuals and the log stream live; Results lists the time steps and
+   each field's min, max and mean, exports VTK and opens ParaView.
 
-The built-in example is in [`examples/channel`](examples/channel). It is a 4 m × 1 m × 0.2 m
-duct with a uniform inlet, a fixed-pressure outlet and no-slip walls. It converges in about
-126 iterations with OpenFOAM v2406.
+## Example cases
+
+Generic demo cases, free to use, all checked with OpenFOAM v2406:
+
+| Case | What it shows | Mesh | Converges |
+|---|---|---|---|
+| [`examples/channel`](examples/channel) | 4 × 1 × 0.2 m duct, laminar | blockMesh, 6400 cells | 126 iterations |
+| [`examples/backward-step`](examples/backward-step) | 2D turbulent backward-facing step, kEpsilon | blockMesh, 6800 cells | 323 iterations |
+| [`examples/sphere-snappy`](examples/sphere-snappy) | sphere in a wind tunnel, kOmegaSST, drag coefficient | blockMesh + snappyHexMesh, 14 668 cells | 130 iterations |
 
 ## Validation
 
@@ -150,7 +157,7 @@ crates/openfoam   pure-Rust OpenFOAM dictionary/case model (native + wasm)
 crates/backend    local process runner, demo solver, HTTP remote client
 crates/server     flowforge-server: HTTP runner for a machine with OpenFOAM
 crates/theme      the SolidCraft colour/token system
-examples/         ready-to-run cases
+examples/         ready-to-run demo cases (channel, backward step, snappyHexMesh sphere)
 validation/       reference cases, data and the comparison harness
 docs/             user, architecture, remote and validation documentation
 ```

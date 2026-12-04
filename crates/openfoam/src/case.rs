@@ -132,6 +132,45 @@ impl FvSolution {
     }
 }
 
+/// `constant/turbulenceProperties`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TurbulenceProperties {
+    pub raw: Dict,
+}
+
+impl TurbulenceProperties {
+    pub fn simulation_type(&self) -> Option<&str> {
+        self.raw.get_str("simulationType")
+    }
+
+    /// The RAS or LES turbulence model name, e.g. `kOmegaSST`. `None` for a
+    /// laminar case, or one with neither block present.
+    pub fn model(&self) -> Option<&str> {
+        self.raw
+            .get_dict("RAS")
+            .and_then(|d| d.get_str("RASModel"))
+            .or_else(|| self.raw.get_dict("LES").and_then(|d| d.get_str("LESModel")))
+    }
+
+    /// Sets the turbulence model, writing both `simulationType` and the
+    /// matching `RAS { RASModel <model>; turbulence on; printCoeffs on; }`
+    /// block. `"laminar"` clears `simulationType` to `laminar` and drops any
+    /// existing RAS block instead.
+    pub fn set_model(&mut self, model: &str) {
+        if model.eq_ignore_ascii_case("laminar") {
+            self.raw.set_str("simulationType", "laminar");
+            self.raw.remove("RAS");
+            self.raw.remove("LES");
+            return;
+        }
+        self.raw.set_str("simulationType", "RAS");
+        let ras = self.raw.ensure_dict("RAS");
+        ras.set_str("RASModel", model);
+        ras.set("turbulence", Value::Bool(true));
+        ras.set("printCoeffs", Value::Bool(true));
+    }
+}
+
 /// The whole case on disk.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Case {
@@ -141,6 +180,17 @@ pub struct Case {
     pub fv_solution: Option<FvSolution>,
     pub transport: Option<Dict>,
     pub block_mesh: Option<BlockMeshDict>,
+    /// `constant/turbulenceProperties`.
+    pub turbulence: Option<TurbulenceProperties>,
+    /// `constant/MRFProperties` — raw; FlowForge round-trips it but does
+    /// not yet offer typed editing of rotor zones.
+    pub mrf: Option<Dict>,
+    /// `system/snappyHexMeshDict` — raw.
+    pub snappy: Option<Dict>,
+    /// `system/surfaceFeatureExtractDict` — raw.
+    pub surface_features: Option<Dict>,
+    /// `system/decomposeParDict` — raw.
+    pub decompose_par: Option<Dict>,
     pub fields: Vec<FieldFile>,
     /// Paths (relative to the case root) that were absent when loading.
     pub missing: Vec<String>,
@@ -165,6 +215,12 @@ impl Case {
                     .flatten()
             })
             .map(BlockMeshDict::new);
+        let turbulence = read_dict(&root, "constant/turbulenceProperties", &mut missing)?
+            .map(|raw| TurbulenceProperties { raw });
+        let mrf = read_dict(&root, "constant/MRFProperties", &mut missing)?;
+        let snappy = read_dict(&root, "system/snappyHexMeshDict", &mut missing)?;
+        let surface_features = read_dict(&root, "system/surfaceFeatureExtractDict", &mut missing)?;
+        let decompose_par = read_dict(&root, "system/decomposeParDict", &mut missing)?;
 
         let mut fields = Vec::new();
         let zero = root.join("0");
@@ -197,14 +253,25 @@ impl Case {
             fv_solution,
             transport,
             block_mesh,
+            turbulence,
+            mrf,
+            snappy,
+            surface_features,
+            decompose_par,
             fields,
             missing,
         })
     }
 
     /// Write every loaded file back under `root`, creating directories.
-    pub fn save(&self, root: impl AsRef<Path>) -> Result<(), Error> {
+    ///
+    /// Returns any non-fatal warnings about the save (e.g. a meshing case
+    /// saved without its `constant/triSurface/` geometry) rather than
+    /// failing outright — the files that were written are still valid, the
+    /// case is just incomplete at the new location.
+    pub fn save(&self, root: impl AsRef<Path>) -> Result<Vec<String>, Error> {
         let root = root.as_ref();
+        let mut warnings = Vec::new();
         if let Some(file) = &self.control_dict {
             write_file(root, "system/controlDict", &file.raw)?;
         }
@@ -220,10 +287,33 @@ impl Case {
         if let Some(file) = &self.block_mesh {
             write_file(root, "system/blockMeshDict", &file.raw)?;
         }
+        if let Some(props) = &self.turbulence {
+            write_file(root, "constant/turbulenceProperties", &props.raw)?;
+        }
+        if let Some(dict) = &self.mrf {
+            write_file(root, "constant/MRFProperties", dict)?;
+        }
+        if let Some(dict) = &self.snappy {
+            write_file(root, "system/snappyHexMeshDict", dict)?;
+        }
+        if let Some(dict) = &self.surface_features {
+            write_file(root, "system/surfaceFeatureExtractDict", dict)?;
+        }
+        if let Some(dict) = &self.decompose_par {
+            write_file(root, "system/decomposeParDict", dict)?;
+        }
         for field in &self.fields {
             write_file(root, &format!("0/{}", field.name), &field.raw)?;
         }
-        Ok(())
+        if self.snappy.is_some() && !root.join("constant/triSurface").exists() {
+            warnings.push(format!(
+                "{} has a snappyHexMeshDict but no constant/triSurface/ — the \
+                 geometry STLs were not copied, so the case will not mesh \
+                 correctly until they are added",
+                root.display()
+            ));
+        }
+        Ok(warnings)
     }
 
     pub fn field(&self, name: &str) -> Option<&FieldFile> {

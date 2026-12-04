@@ -10,9 +10,10 @@ mod viewport;
 
 use std::path::PathBuf;
 
-use flowforge_backend::{Backend, BackendMode, Run, RunEvent, RunRequest};
+use flowforge_backend::{files, Backend, BackendMode, ResultsJob, Run, RunEvent, RunRequest};
+use flowforge_openfoam::pipeline::{self, CheckMeshReport, MeshLayout, Task};
 use flowforge_openfoam::{
-    parse, BlockMeshDict, Case, ControlDict, FieldFile, FvSchemes, FvSolution, Surface,
+    parse, BlockMeshDict, Case, ControlDict, FieldFile, FvSchemes, FvSolution, ResultsScan, Surface,
 };
 use flowforge_theme as theme;
 
@@ -83,7 +84,10 @@ pub struct Startup {
     pub remote_token: Option<String>,
     pub case_dir: Option<PathBuf>,
     pub dark: Option<bool>,
-    pub run: bool,
+    /// A task to start once the case is open (`FLOWFORGE_AUTORUN`).
+    pub run: Option<Task>,
+    /// Keep the existing mesh when the autorun task is a solve (`FLOWFORGE_MESH_FIRST=0`).
+    pub mesh_first: Option<bool>,
 }
 
 impl Startup {
@@ -110,9 +114,18 @@ impl Startup {
         startup.dark = std::env::var("FLOWFORGE_THEME")
             .ok()
             .map(|value| !value.eq_ignore_ascii_case("light"));
-        startup.run = std::env::var("FLOWFORGE_AUTORUN")
-            .map(|value| matches!(value.as_str(), "1" | "true" | "yes"))
-            .unwrap_or(false);
+        startup.run = std::env::var("FLOWFORGE_AUTORUN").ok().and_then(|value| {
+            match value.to_ascii_lowercase().as_str() {
+                "1" | "true" | "yes" | "solve" => Some(Task::Solve),
+                "mesh" => Some(Task::Mesh),
+                "check" | "checkmesh" => Some(Task::CheckMesh),
+                "export" | "vtk" => Some(Task::ExportVtk),
+                _ => None,
+            }
+        });
+        startup.mesh_first = std::env::var("FLOWFORGE_MESH_FIRST")
+            .ok()
+            .map(|value| matches!(value.as_str(), "1" | "true" | "yes"));
         startup
     }
 }
@@ -133,6 +146,7 @@ pub struct FlowForgeApp {
     pub surfaces: Vec<Surface>,
     pub show_surfaces: bool,
     pub show_blades: bool,
+    pub logo: Option<egui::TextureHandle>,
     pub log: Vec<String>,
     pub status: String,
     pub selected_patch: Option<String>,
@@ -148,6 +162,16 @@ pub struct FlowForgeApp {
     pub pitch: f32,
     pub zoom: f32,
     pub command: String,
+    /// The task the current run belongs to.
+    pub task: Option<Task>,
+    /// Log lines of the current task (checkMesh is parsed from these).
+    pub task_log: Vec<String>,
+    pub mesh_report: Option<CheckMeshReport>,
+    pub mesh_before_solve: bool,
+    pub results: Option<ResultsScan>,
+    pub results_job: Option<ResultsJob>,
+    pub results_error: Option<String>,
+    pub stl_path: String,
 }
 
 impl FlowForgeApp {
@@ -194,6 +218,7 @@ impl FlowForgeApp {
             surfaces: Vec::new(),
             show_surfaces: true,
             show_blades: false,
+            logo: load_logo_texture(&cc.egui_ctx),
             log: vec!["Loaded demo case: channel with inlet, outlet and walls.".into()],
             status: "Ready. Demo backend — no OpenFOAM required.".into(),
             selected_patch,
@@ -209,9 +234,19 @@ impl FlowForgeApp {
             pitch: 0.52,
             zoom: 1.0,
             command: String::new(),
+            task: None,
+            task_log: Vec::new(),
+            mesh_report: None,
+            mesh_before_solve: true,
+            results: None,
+            results_job: None,
+            results_error: None,
+            stl_path: String::new(),
             case,
         };
         app.apply_startup(startup);
+        // FLOWFORGE_THEME may have switched the palette; install the matching egui visuals.
+        theme::apply(&cc.egui_ctx);
         app
     }
 
@@ -240,8 +275,11 @@ impl FlowForgeApp {
         if let Some(path) = startup.case_dir {
             self.open_case(path);
         }
-        if startup.run {
-            self.start_run();
+        if let Some(mesh_first) = startup.mesh_first {
+            self.mesh_before_solve = mesh_first;
+        }
+        if let Some(task) = startup.run {
+            self.start_task(task);
         }
     }
 
@@ -264,6 +302,13 @@ impl FlowForgeApp {
                 self.last_success = None;
                 self.surfaces = load_surfaces(&path);
                 self.show_surfaces = !self.surfaces.is_empty();
+                self.mesh_before_solve = files::has_mesh(&self.case_path)
+                    .map(|has| !has)
+                    .unwrap_or(true);
+                // Show what is already on disk, whatever backend is selected.
+                self.results_error = None;
+                self.results_job =
+                    Some(Backend::with_mode(BackendMode::Local).scan_results(&self.case_path));
             }
             Err(err) => {
                 self.status = format!("Could not open case: {err}");
@@ -280,10 +325,13 @@ impl FlowForgeApp {
             return;
         }
         match self.case.save(&path) {
-            Ok(()) => {
+            Ok(warnings) => {
                 self.case_path = path.display().to_string();
                 self.status = format!("Saved case to {}", path.display());
                 self.log.push(self.status.clone());
+                for warning in warnings {
+                    self.log.push(format!("Warning: {warning}"));
+                }
             }
             Err(err) => {
                 self.status = format!("Could not save case: {err}");
@@ -301,6 +349,7 @@ impl FlowForgeApp {
         self.residuals.clear();
         self.surfaces.clear();
         self.last_success = None;
+        self.mesh_before_solve = true;
         self.log.push("Loaded the built-in channel demo.".into());
         self.status = "Demo case loaded.".into();
     }
@@ -320,6 +369,34 @@ impl FlowForgeApp {
             .and_then(|c| c.end_time())
             .map(flowforge_openfoam::ast::format_number)
             .unwrap_or_else(|| "2000".into());
+        self.turbulence = self
+            .case
+            .turbulence
+            .as_ref()
+            .and_then(|t| t.model())
+            .unwrap_or("laminar")
+            .to_owned();
+        if let Some(nu) = self
+            .case
+            .transport
+            .as_ref()
+            .and_then(|t| t.get("nu"))
+            .and_then(last_number)
+        {
+            self.nu = nu;
+        }
+        if let Some(rho) = self
+            .case
+            .transport
+            .as_ref()
+            .and_then(|t| t.get("rho"))
+            .and_then(last_number)
+        {
+            self.rho = rho;
+        }
+        self.mesh_report = None;
+        self.results = None;
+        self.results_error = None;
         self.selected_patch = self.case.patch_names().first().cloned();
         self.bc_field = self
             .case
@@ -339,8 +416,29 @@ impl FlowForgeApp {
         self.zoom = 1.0;
     }
 
-    pub fn start_run(&mut self) {
-        let case_dir = match self.backend.config.mode {
+    /// Which meshing dictionaries the open case has.
+    pub fn mesh_layout(&self) -> MeshLayout {
+        MeshLayout {
+            block_mesh: self.case.block_mesh.is_some(),
+            snappy: self.case.snappy.is_some(),
+            feature_extract: self.case.surface_features.is_some(),
+            features: false,
+        }
+    }
+
+    /// The steps a task would run on the open case.
+    pub fn task_steps(&self, task: Task) -> Vec<String> {
+        pipeline::steps(
+            task,
+            &self.mesh_layout(),
+            &self.application,
+            self.mesh_before_solve,
+        )
+    }
+
+    /// The case folder the selected backend runs in (empty for demo).
+    pub fn run_case_dir(&self) -> String {
+        match self.backend.config.mode {
             BackendMode::Demo => String::new(),
             BackendMode::Remote => self.remote_case.clone(),
             BackendMode::Local => {
@@ -350,27 +448,137 @@ impl FlowForgeApp {
                     self.case_path.clone()
                 }
             }
-        };
+        }
+    }
+
+    pub fn start_run(&mut self) {
+        self.start_task(Task::Solve);
+    }
+
+    /// Run a workbench task (mesh, check, solve, export) on the selected backend.
+    pub fn start_task(&mut self, task: Task) {
+        if self.is_running() {
+            self.status = "A run is already in progress.".into();
+            return;
+        }
+        if task == Task::Mesh && self.mesh_layout().mesh_steps().is_empty() {
+            self.status =
+                "This case has no blockMeshDict or snappyHexMeshDict to mesh with.".into();
+            self.log.push(self.status.clone());
+            return;
+        }
+        // Local runs read the case from disk: write the edits first, as a CFD GUI should.
+        // Only when something changed, so an untouched case is run exactly as it is on disk.
+        if self.backend.config.mode == BackendMode::Local && !self.case_path.starts_with('(') {
+            let on_disk = Case::load(&self.case_path).ok();
+            if on_disk.as_ref() != Some(&self.case) {
+                self.log
+                    .push("Saving your edits to the case before running.".into());
+                self.save_case(None);
+            }
+        }
+        let steps = self.task_steps(task);
         let request = RunRequest {
-            case_dir,
+            case_dir: self.run_case_dir(),
             solver: self.application.clone(),
             label: self.case_name.clone(),
+            steps: steps.clone(),
         };
         match self.backend.start(request) {
             Ok(run) => {
-                self.residuals.clear();
+                if task == Task::Solve {
+                    self.residuals.clear();
+                }
+                self.task_log.clear();
                 self.log.push(format!(
-                    "Starting {} on the {} backend…",
-                    self.application,
-                    self.backend.config.mode.label()
+                    "{} on the {} backend: {}",
+                    task.label(),
+                    self.backend.config.mode.label(),
+                    steps.join(" → ")
                 ));
-                self.status = "Running…".into();
+                self.status = format!("{}…", task.label());
+                self.task = Some(task);
                 self.run = Some(run);
             }
             Err(err) => {
                 self.log.push(format!("{err}"));
                 self.status = format!("{err}");
             }
+        }
+    }
+
+    /// Ask the backend for the time directories and field summaries.
+    pub fn refresh_results(&mut self) {
+        let case_dir = self.run_case_dir();
+        if case_dir.is_empty() && self.backend.config.mode != BackendMode::Demo {
+            self.results_error =
+                Some("Open a case folder (Local) or set the server case (Remote).".into());
+            return;
+        }
+        self.results_error = None;
+        self.results_job = Some(self.backend.scan_results(&case_dir));
+    }
+
+    fn poll_results(&mut self) {
+        let Some(job) = &self.results_job else {
+            return;
+        };
+        if let Some(result) = job.take() {
+            self.results_job = None;
+            match result {
+                Ok(scan) => {
+                    self.results = Some(scan);
+                    self.results_error = None;
+                }
+                Err(err) => self.results_error = Some(err),
+            }
+        }
+    }
+
+    fn task_finished(&mut self, success: bool) {
+        let task = self.task.take();
+        match task {
+            Some(Task::Mesh) | Some(Task::CheckMesh) => {
+                let report = pipeline::parse_check_mesh(self.task_log.iter().map(String::as_str));
+                let verdict = match report.ok {
+                    Some(true) => "Mesh OK".to_owned(),
+                    Some(false) => format!("mesh check failed ({} issues)", report.failures.len()),
+                    None => "no checkMesh verdict".to_owned(),
+                };
+                self.status = format!(
+                    "{}: {}{}.",
+                    task.map(Task::label).unwrap_or("Mesh"),
+                    if success { "" } else { "a step failed; " },
+                    verdict
+                );
+                if !report.is_empty() {
+                    self.mesh_report = Some(report);
+                }
+                if success && self.backend.config.mode == BackendMode::Local {
+                    self.mesh_before_solve = false;
+                }
+            }
+            Some(Task::Solve) => {
+                self.last_success = Some(success);
+                self.status = if success {
+                    "Run complete.".into()
+                } else {
+                    "Run finished with errors; see the log.".into()
+                };
+                if success {
+                    self.mesh_before_solve = false;
+                }
+                self.refresh_results();
+            }
+            Some(Task::ExportVtk) => {
+                self.status = if success {
+                    "VTK written to the case's VTK/ folder.".into()
+                } else {
+                    "foamToVTK failed; see the log.".into()
+                };
+                self.refresh_results();
+            }
+            None => {}
         }
     }
 
@@ -395,6 +603,9 @@ impl FlowForgeApp {
         for event in events {
             match event {
                 RunEvent::Log(line) => {
+                    if self.task_log.len() < 20_000 {
+                        self.task_log.push(line.clone());
+                    }
                     self.log.push(line);
                     if self.log.len() > 500 {
                         self.log.remove(0);
@@ -405,14 +616,7 @@ impl FlowForgeApp {
                     field,
                     value,
                 } => self.residuals.push(iteration, field, value),
-                RunEvent::Done { success } => {
-                    self.last_success = Some(success);
-                    self.status = if success {
-                        "Run complete — converged.".into()
-                    } else {
-                        "Run finished with errors.".into()
-                    };
-                }
+                RunEvent::Done { success } => self.task_finished(success),
             }
         }
         if done {
@@ -426,6 +630,11 @@ impl FlowForgeApp {
 impl eframe::App for FlowForgeApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_run(ui.ctx());
+        self.poll_results();
+        if self.results_job.is_some() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        }
         shell::app_bar(self, ui);
         shell::ribbon(self, ui);
         shell::status_bar(self, ui);
@@ -450,6 +659,11 @@ fn demo_case() -> Case {
         fv_solution: Some(FvSolution { raw: solution }),
         transport: Some(transport),
         block_mesh: Some(BlockMeshDict::new(block)),
+        turbulence: None,
+        mrf: None,
+        snappy: None,
+        surface_features: None,
+        decompose_par: None,
         fields: vec![
             FieldFile::new("p", parse(P_FIELD).expect("p")),
             FieldFile::new("U", parse(U_FIELD).expect("U")),
@@ -595,13 +809,22 @@ pub(crate) fn panel_frame(fill: egui::Color32) -> egui::Frame {
         .inner_margin(egui::Margin::symmetric(12, 8))
 }
 
+/// The last number in a dictionary value such as `[0 2 -1 0 0 0 0] 1e-05`.
+fn last_number(value: &flowforge_openfoam::Value) -> Option<String> {
+    flowforge_openfoam::writer::value_string(value)
+        .split(|c: char| c.is_whitespace() || c == '[' || c == ']')
+        .rev()
+        .find(|word| word.parse::<f64>().is_ok())
+        .map(str::to_owned)
+}
+
 pub(crate) fn muted(text: &str) -> egui::RichText {
     let t = theme::Tokens::get();
     egui::RichText::new(text).color(t.text_dim)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn load_surfaces(root: &std::path::Path) -> Vec<Surface> {
+pub(crate) fn load_surfaces(root: &std::path::Path) -> Vec<Surface> {
     let dir = root.join("constant/triSurface");
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -635,6 +858,59 @@ fn load_surfaces(root: &std::path::Path) -> Vec<Surface> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn load_surfaces(_root: &std::path::Path) -> Vec<Surface> {
+pub(crate) fn load_surfaces(_root: &std::path::Path) -> Vec<Surface> {
     Vec::new()
+}
+
+/// Returns the side length of a square RGBA (4 bytes/pixel) buffer of
+/// `byte_len` bytes, or `None` if `byte_len` is not an exact `side*side*4`.
+///
+/// The app-bar logo asset has previously been swapped for a differently
+/// sized export without anyone noticing (a 512x512 PNG got named
+/// `flowforge-mark-64.png`); loading it with a hardcoded `[64, 64]` caused
+/// `ColorImage::from_rgba_unmultiplied` to hard-panic at startup. Deriving
+/// the dimensions from the actual buffer, instead of assuming them, turns
+/// that class of mismatch into a loud, recoverable `None` here rather than
+/// a panic inside egui.
+fn square_rgba_side(byte_len: usize) -> Option<usize> {
+    let pixels = byte_len / 4;
+    if pixels * 4 != byte_len {
+        return None;
+    }
+    let side = (pixels as f64).sqrt().round() as usize;
+    (side * side == pixels).then_some(side)
+}
+
+fn load_logo_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let bytes: &[u8] = include_bytes!("../../../packaging/flowforge-mark-64.rgba");
+    let side = square_rgba_side(bytes.len())?;
+    Some(ctx.load_texture(
+        "flowforge-logo",
+        egui::ColorImage::from_rgba_unmultiplied([side, side], bytes),
+        egui::TextureOptions::LINEAR,
+    ))
+}
+
+#[cfg(test)]
+mod logo_tests {
+    use super::square_rgba_side;
+
+    #[test]
+    fn accepts_true_64x64_rgba() {
+        assert_eq!(square_rgba_side(64 * 64 * 4), Some(64));
+    }
+
+    #[test]
+    fn rejects_non_square_byte_count() {
+        // One byte short of a square RGBA buffer must not be accepted as 64x64.
+        assert_eq!(square_rgba_side(64 * 64 * 4 - 1), None);
+    }
+
+    #[test]
+    fn derives_side_from_actual_length_not_a_hardcoded_guess() {
+        // This is the exact shape of the regression: an asset that is square RGBA
+        // but at the wrong resolution (512x512, not 64x64) must be reported as its
+        // own true size rather than silently treated as 64x64.
+        assert_eq!(square_rgba_side(512 * 512 * 4), Some(512));
+    }
 }

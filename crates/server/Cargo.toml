@@ -18,3 +18,5 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tiny_http = "0.12"
+libc = "0.2"
+flowforge-openfoam = { path = "../openfoam" }
